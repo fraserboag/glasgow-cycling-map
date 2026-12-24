@@ -1,0 +1,16 @@
+{
+  "name": "Glasgow Cycling Map",
+  "short_name": "Glasgow Cycling",
+  "description": "Interactive cycling infrastructure map for Glasgow",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#0F766E",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

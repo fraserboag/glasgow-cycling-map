@@ -1,0 +1,42 @@
+name: Update Cycling Data Snapshots
+
+on:
+  schedule:
+    # Every Monday at 04:15 UTC (off-peak for Glasgow City Council & Overpass servers)
+    - cron: '15 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-snapshots
+  cancel-in-progress: false
+
+jobs:
+  update-snapshots:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Fetch latest cycling GeoJSON snapshots
+        run: node scripts/update-snapshots.mjs
+
+      - name: Commit and push if any snapshot changed
+        run: |
+          if [ -z "$(git status --porcelain public/data/fallback/)" ]; then
+            echo "No snapshot changes detected."
+            exit 0
+          fi
+
+          git config user.name "Fraser Boag"
+          git config user.email "fraser.boag@gmail.com"
+          git add public/data/fallback/
+          git commit -m "chore(data): refresh weekly cycling layer snapshots"
+          git push
