@@ -3,17 +3,125 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Glasgow Cycling Map — Cycle Lanes, Bike Parking &amp; OVO Bikes</title>
+    <title>Glasgow Cycling Map | Cycle Routes, City Ways &amp; Bike Parking</title>
     <meta
       name="description"
-      content="Interactive cycling map for Glasgow: segregated cycleways, traffic-free routes, National Cycle Network, live OVO Bike stations, bike parking, hangars, and repair stands."
+      content="Interactive Glasgow cycling map showing segregated cycleways, City Ways, National Cycle Network (NCN), winter gritted routes, bike hangars, racks, and repair stands."
     />
-    <meta name="theme-color" content="#0F766E" />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
+    <meta name="theme-color" content="#15803D" />
+    <link rel="canonical" href="%SITE_URL%/" />
+
+    <!-- Icons & Web App Manifest -->
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="manifest" href="/manifest.webmanifest" />
+
+    <!-- Local Geographic Metadata -->
+    <meta name="geo.region" content="GB-GLG" />
+    <meta name="geo.placename" content="Glasgow" />
+    <meta name="geo.position" content="55.8642;-4.2518" />
+    <meta name="ICBM" content="55.8642, -4.2518" />
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="en_GB" />
+    <meta property="og:site_name" content="Glasgow Cycling Map" />
+    <meta property="og:title" content="Glasgow Cycling Map | Cycle Routes, City Ways &amp; Bike Parking" />
+    <meta
+      property="og:description"
+      content="Explore Glasgow cycle routes, segregated City Ways, Sustrans NCN, winter gritted cycleways, Cyclehoop bike hangars, shelters, racks, and repair stands."
+    />
+    <meta property="og:url" content="%SITE_URL%/" />
+    <meta property="og:image" content="%SITE_URL%/og-image.jpg" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="Glasgow Cycling Map showing official cycle routes, City Ways, Sustrans NCN, bike hangars, shelters, repair stands, and cycling facilities across Glasgow"
+    />
+
+    <!-- Twitter / X Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Glasgow Cycling Map | Cycle Routes, City Ways &amp; Bike Parking" />
+    <meta
+      name="twitter:description"
+      content="Interactive map of Glasgow cycle lanes, City Ways, National Cycle Network, winter gritted cycleways, bike hangars, racks, and repair stands."
+    />
+    <meta name="twitter:image" content="%SITE_URL%/og-image.jpg" />
+    <meta
+      name="twitter:image:alt"
+      content="Glasgow Cycling Map showing official cycle routes, City Ways, Sustrans NCN, bike hangars, shelters, repair stands, and cycling facilities across Glasgow"
+    />
+
+    <!-- Preconnect to basemap tile hosts for faster LCP -->
+    <link rel="preconnect" href="https://basemaps.cartocdn.com" crossorigin />
+    <link rel="preconnect" href="https://tiles.basemaps.cartocdn.com" crossorigin />
+    <link rel="dns-prefetch" href="https://basemaps.cartocdn.com" />
+    <link rel="dns-prefetch" href="https://tiles.basemaps.cartocdn.com" />
+
+    <!-- Structured Data (JSON-LD) -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebSite",
+            "@id": "%SITE_URL%/#website",
+            "name": "Glasgow Cycling Map",
+            "url": "%SITE_URL%/",
+            "inLanguage": "en-GB",
+            "description": "Interactive map of Glasgow City Council cycle routes, Sustrans National Cycle Network, named City Ways, winter gritted cycleways, bike hangars, racks, and repair stands."
+          },
+          {
+            "@type": "WebApplication",
+            "@id": "%SITE_URL%/#app",
+            "name": "Glasgow Cycling Map",
+            "url": "%SITE_URL%/",
+            "applicationCategory": "TravelApplication",
+            "operatingSystem": "Any",
+            "browserRequirements": "Requires JavaScript and WebGL",
+            "isAccessibleForFree": true,
+            "inLanguage": "en-GB",
+            "description": "Explore Glasgow segregated cycleways, traffic-free paths, City Ways, Sustrans NCN routes, winter gritted cycleways, 20mph streets, Cyclehoop bike hangars, shelters, racks, repair stands, bike shops, and the Glasgow Mural Trail.",
+            "areaServed": {
+              "@type": "City",
+              "name": "Glasgow",
+              "sameAs": "https://www.wikidata.org/wiki/Q4093"
+            },
+            "featureList": [
+              "Glasgow City Council official cycle routes classified by segregation quality with quick traffic-free filtering",
+              "Sustrans National Cycle Network (NCN 7, 74, 75, 754, 756) and named City Ways",
+              "Winter gritted cycleways, Glasgow Core Paths, and 20mph streets",
+              "City centre Cyclehoop on-demand bike hangars, covered shelters, and over 1,000 public bike racks",
+              "ScotRail and Glasgow Subway stations enriched with nearby cycle parking",
+              "Public bike repair stands, local bike shops, drinking water refills, public toilets, and the Glasgow Mural Trail",
+              "Glasgow address, landmark, and postcode search with nearest cycling facilities"
+            ],
+            "license": [
+              "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+              "https://creativecommons.org/licenses/by/4.0/",
+              "https://opendatacommons.org/licenses/odbl/"
+            ]
+          }
+        ]
+      }
+    </script>
   </head>
   <body class="bg-slate-50 text-slate-900 antialiased">
     <div id="root"></div>
+    <noscript>
+      <main style="max-width:680px;margin:48px auto;padding:0 20px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;line-height:1.6;">
+        <h1 style="margin:0 0 12px;font-size:28px;">Glasgow Cycling Map</h1>
+        <p style="margin:0 0 16px;color:#475569;">
+          JavaScript is required to use the interactive Glasgow Cycling Map. You can still browse our cycling guides and data listings without JavaScript:
+        </p>
+        <ul style="padding-left:20px;color:#15803d;">
+          <li><a href="/guides" style="color:#15803d;">Glasgow Cycling Guides</a> (City Ways, National Cycle Network, Winter Gritted Routes, Bike Hangars, Rail &amp; Subway, Repair Stands &amp; Mural Trail)</li>
+          <li><a href="/about" style="color:#15803d;">About &amp; Data Sources</a></li>
+        </ul>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -1,0 +1,332 @@
+import { useEffect, useRef, useState } from 'react';
+import { Building2, Check, ExternalLink, Link2, MapPin, Navigation, X } from 'lucide-react';
+import { LAYER_BY_ID } from '../config/layers';
+import { getFeatureColor } from '../config/mapStyles';
+import { buildCyclingDirectionsUrl, type SelectedFeature } from '../utils/geometry';
+import { buildShareUrl } from '../utils/urlState';
+
+interface FeatureDetailPanelProps {
+  feature: SelectedFeature | null;
+  onClose: () => void;
+}
+
+interface DetailRowItem {
+  label: string;
+  value: string;
+}
+
+function str(val: unknown): string | null {
+  if (val === null || val === undefined) return null;
+  const s = String(val).trim();
+  return s.length > 0 ? s : null;
+}
+
+function formatLength(val: unknown): string | null {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return n >= 1000 ? `${(n / 1000).toFixed(2)} km` : `${Math.round(n)} m`;
+}
+
+function buildRows(feature: SelectedFeature): DetailRowItem[] {
+  const p = feature.properties;
+  const rows: DetailRowItem[] = [];
+  const push = (label: string, value: string | null) => {
+    if (value) rows.push({ label, value });
+  };
+
+  switch (feature.layerId) {
+    case 'gcc-cycle-routes':
+      push('Classification', str(p.routeClass));
+      push('Separation', str(p.separation));
+      push('Placement', str(p.placement));
+      push('Direction', str(p.direction));
+      push('Notes', str(p.extraInfo));
+      break;
+    case 'sustrans-ncn':
+      push('Route', str(p.routeRef));
+      push('Environment', str(p.routeStyle));
+      push('Status', str(p.openStatus));
+      push('Surface', str(p.surface));
+      push('Quality', str(p.quality));
+      push('Lighting', str(p.lighting));
+      push('Greenway', str(p.greenway));
+      push('Length', formatLength(p.lengthMeters));
+      break;
+    case 'city-ways':
+      push('Route Ref', str(p.routeRef));
+      push('Operator', str(p.operator));
+      push('Surface', str(p.surface));
+      push('Description', str(p.description));
+      break;
+    case 'core-paths':
+      push('Core Path Ref', str(p.routeRef));
+      push('Path Width', str(p.pathWidth));
+      push('Surface', str(p.surface));
+      push('Lighting', str(p.lighting));
+      push('Gated', str(p.gated));
+      push('Cycle Width', str(p.wideEnoughForCycles));
+      push('Length', formatLength(p.lengthMeters));
+      break;
+    case 'gritted-cycleways':
+      push('Treatment', str(p.treatment));
+      push('Category', str(p.routeClass));
+      push('Placement', str(p.placement));
+      push('Length', formatLength(p.lengthMeters));
+      break;
+    case 'streets-20mph':
+      push('Speed Limit', str(p.speedLimit));
+      push('Ward', str(p.ward));
+      push('Length', formatLength(p.lengthMeters));
+      break;
+    case 'bike-parking':
+      push('Type', str(p.parkingType));
+      push('Capacity', p.capacity ? `${p.capacity} bikes` : null);
+      push('Covered', str(p.covered));
+      push('Access', str(p.access));
+      push('Fee', str(p.fee));
+      push('Operator', str(p.operator));
+      break;
+    case 'bike-hangars':
+      push('Type', str(p.parkingType));
+      push('Access', str(p.access));
+      push('Reference', str(p.ref));
+      push('Junction', str(p.junction));
+      push('Capacity', p.capacity ? `${p.capacity} bikes` : null);
+      push('Operator', str(p.operator));
+      push('Notes', str(p.description));
+      break;
+    case 'rail-stations':
+      push('Station Code', str(p.stationCode));
+      push('Operator', str(p.operator));
+      push(
+        'Nearby Racks',
+        p.nearbyParkingSites
+          ? `${p.nearbyParkingSites} site(s) within 150m${p.nearbyBikeSpaces ? ` (~${p.nearbyBikeSpaces} spaces)` : ''}`
+          : 'None mapped within 150m',
+      );
+      push('Covered Nearby', str(p.coveredParkingNearby));
+      break;
+    case 'subway-stations':
+      push('Operator', str(p.operator));
+      push(
+        'Nearby Racks',
+        p.nearbyParkingSites
+          ? `${p.nearbyParkingSites} site(s) within 150m${p.nearbyBikeSpaces ? ` (~${p.nearbyBikeSpaces} spaces)` : ''}`
+          : 'None mapped within 150m',
+      );
+      push('Bike Carriage', str(p.bikeCarriageNote));
+      break;
+    case 'repair-stations':
+      push('Pump', str(p.hasPump));
+      push('Tools', str(p.hasTools));
+      push('Workstand', str(p.hasStand));
+      push('Hours', str(p.openingHours));
+      push('Operator', str(p.operator));
+      break;
+    case 'bike-shops':
+      push('Repairs', str(p.offersRepair));
+      push('Pump', str(p.hasPump));
+      push('Hours', str(p.openingHours));
+      push('Phone', str(p.phone));
+      break;
+    case 'drinking-water':
+      push('Bottle Refill', str(p.bottleRefill));
+      push('Seasonal', str(p.seasonal));
+      push('Operator', str(p.operator));
+      break;
+    case 'public-toilets':
+      push('Cost', str(p.freeToUse));
+      push('Accessible', str(p.accessible));
+      push('RADAR Key', str(p.radarKey));
+      push('Baby Change', str(p.babyChange));
+      push('Notes', str(p.notes));
+      break;
+    case 'mural-trail':
+      push('Mural #', str(p.muralNumber));
+      push('About', str(p.description));
+      break;
+    default:
+      break;
+  }
+
+  return rows;
+}
+
+export function FeatureDetailPanel({ feature, onClose }: FeatureDetailPanelProps) {
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setCopied(false);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+  }, [feature?.id]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!feature) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [feature, onClose]);
+
+  if (!feature) return null;
+
+  const layer = LAYER_BY_ID[feature.layerId];
+  const accentColor = getFeatureColor(feature);
+  const title = str(feature.properties.name) ?? layer?.name ?? 'Selected feature';
+  const headerLocation = str(feature.properties.address) ?? str(feature.properties.junction);
+  const rows = buildRows(feature);
+  const externalUrl = str(feature.properties.url) ?? str(feature.properties.website);
+  const [lng, lat] = feature.coordinates;
+  const directionsUrl = buildCyclingDirectionsUrl(lat, lng);
+
+  const handleCopyLink = async () => {
+    try {
+      const url = buildShareUrl(feature.id);
+      if (!url) return;
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, 2000);
+    } catch {
+      // Clipboard API unavailable
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-label={title}
+      className="absolute inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-30 flex max-h-[55dvh] animate-card-in flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl ring-1 ring-slate-900/5 sm:left-auto sm:right-4 sm:bottom-4 sm:max-h-[65vh] sm:w-96 sm:max-w-[calc(100%-2rem)]"
+    >
+      {/* Top accent bar - matches Glasgow Parking Map */}
+      <div className="h-1.5 w-full shrink-0" style={{ backgroundColor: accentColor }} />
+
+      <div className="overflow-y-auto overscroll-contain p-4">
+        {/* Header */}
+        <div>
+          <div className="flex items-center justify-between gap-2">
+            <span
+              className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-white"
+              style={{ backgroundColor: accentColor }}
+            >
+              {layer?.shortName ?? 'Cycling'}
+            </span>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close details"
+              className="-mr-1 -my-0.5 cursor-pointer rounded-lg p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <h2 className="mt-1.5 text-lg font-bold leading-snug text-slate-900">{title}</h2>
+
+          {headerLocation && (
+            <p className="mt-1 flex items-start gap-1.5 text-sm leading-snug text-slate-500">
+              <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+              <span className="min-w-0 break-words">{headerLocation}</span>
+            </p>
+          )}
+        </div>
+
+        {/* Details rows */}
+        <div className="mt-3">
+          {rows.length > 0 ? (
+            <div className="divide-y divide-slate-100">
+              {rows.map((row) => (
+                <div
+                  key={row.label}
+                  className="grid grid-cols-[7.5rem_1fr] items-start gap-x-3 py-1.5 text-sm"
+                >
+                  <span className="text-slate-500">{row.label}</span>
+                  <span className="min-w-0 break-words font-medium text-slate-900">
+                    {row.value}
+                  </span>
+                </div>
+              ))}
+              {externalUrl && (
+                <div className="grid grid-cols-[7.5rem_1fr] items-start gap-x-3 py-1.5 text-sm">
+                  <span className="text-slate-500">More Info</span>
+                  <a
+                    href={externalUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex min-w-0 items-center gap-1 font-medium text-brand hover:underline"
+                  >
+                    <span className="break-words">View Details</span>
+                    <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                  </a>
+                </div>
+              )}
+            </div>
+          ) : (
+            <p className="text-sm text-slate-500">{layer?.description}</p>
+          )}
+
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <a
+              href={directionsUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white shadow-xs transition hover:bg-brand-hover"
+            >
+              <Navigation className="h-3.5 w-3.5" />
+              Directions
+            </a>
+
+            <button
+              type="button"
+              onClick={handleCopyLink}
+              title="Copy shareable link"
+              aria-label="Copy shareable link"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-slate-600 shadow-xs transition hover:border-brand-border hover:bg-brand-soft hover:text-brand"
+            >
+              {copied ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-emerald-600" />
+                  <span className="text-emerald-700">Link Copied</span>
+                </>
+              ) : (
+                <>
+                  <Link2 className="h-3.5 w-3.5" />
+                  <span>Shareable Link</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Source footer */}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-xs text-slate-400">
+          <div className="flex items-center gap-1.5">
+            <Building2 className="h-3 w-3 shrink-0" />
+            <span>
+              Source: {layer?.sourceLabel ?? 'Glasgow City Council'}
+              {layer?.licenseLabel ? ` (${layer.licenseLabel})` : ''}
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

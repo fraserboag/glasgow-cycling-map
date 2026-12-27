@@ -1,59 +1,195 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { FeatureCollection } from 'geojson';
+import { AlertTriangle } from 'lucide-react';
 import maplibregl from 'maplibre-gl';
 import { GLASGOW_LANDMARKS_GEOJSON } from '../config/landmarks';
 import {
+  CYCLING_LAYERS,
   GLASGOW_MAX_BOUNDS,
   GLASGOW_MAX_ZOOM,
   GLASGOW_MIN_ZOOM,
   GLASGOW_MOBILE_MIN_ZOOM,
+  LAYER_BY_ID,
+  MOBILE_VIEWPORT_MEDIA_QUERY,
   getDefaultViewport,
   isMobileViewport,
 } from '../config/layers';
+import {
+  LINE_LAYER_ORDER,
+  POINT_LAYER_ORDER,
+  SEGREGATED_ONLY_FILTER_NCN,
+  applyCyclingFocusedBasemapStyle,
+  buildGccTierFilter,
+  buildOrderedLineLayerSpecs,
+  buildPointLayerSpecs,
+  findFirstBasemapLabelLayerId,
+  getAllSubLayerIds,
+  getFeatureColor,
+  getInteractiveMapLayerIds,
+  getSourceId,
+  registerPointMarkerImages,
+} from '../config/mapStyles';
+import { createMarkerIconSvgElement, hasMarkerIcon } from '../config/markerIcons';
 import { PALETTE } from '../config/palette';
+import type { GccRouteTier, LayerId } from '../types/cycling';
+import { getGeometryAnchor, type SelectedFeature } from '../utils/geometry';
 import { installExclusiveTouchZoomRotate } from '../utils/touchGestureLock';
+import type { InitialViewport } from '../utils/urlState';
 
 export const CARTO_VOYAGER_STYLE = 'https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json';
 
-interface CyclingMapProps {
-  focusPoint: { lng: number; lat: number; zoom?: number; label?: string } | null;
-  userLocation: { lng: number; lat: number } | null;
+const EMPTY_FC: FeatureCollection = { type: 'FeatureCollection', features: [] };
+
+function isWebGlSupported(): boolean {
+  try {
+    const canvas = document.createElement('canvas');
+    return Boolean(
+      window.WebGLRenderingContext &&
+        (canvas.getContext('webgl2') || canvas.getContext('webgl')),
+    );
+  } catch {
+    return false;
+  }
 }
 
-export function CyclingMap({ focusPoint, userLocation }: CyclingMapProps) {
+interface CyclingMapProps {
+  visibleLayers: Set<LayerId>;
+  visibleGccTiers: Set<GccRouteTier>;
+  layerData: Partial<Record<LayerId, FeatureCollection>>;
+  segregatedOnly: boolean;
+  selectedFeature: SelectedFeature | null;
+  onSelectFeature: (feature: SelectedFeature | null) => void;
+  flyToTarget: { lng: number; lat: number; zoom?: number } | null;
+  searchMarker: [number, number] | null;
+  userLocation: { lng: number; lat: number } | null;
+  initialViewport?: InitialViewport | null;
+}
+
+export function CyclingMap({
+  visibleLayers,
+  visibleGccTiers,
+  layerData,
+  segregatedOnly,
+  selectedFeature,
+  onSelectFeature,
+  flyToTarget,
+  searchMarker,
+  userLocation,
+  initialViewport,
+}: CyclingMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
+  const hoveredLayersRef = useRef<Set<string>>(new Set());
+  const syncedDataRef = useRef<Partial<Record<LayerId, FeatureCollection>>>({});
   const searchMarkerRef = useRef<maplibregl.Marker | null>(null);
   const userMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const selectedMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const onSelectFeatureRef = useRef(onSelectFeature);
+  onSelectFeatureRef.current = onSelectFeature;
 
+  const [mapReady, setMapReady] = useState(false);
+  const [webglError, setWebglError] = useState<string | null>(() =>
+    typeof window !== 'undefined' && !isWebGlSupported()
+      ? 'WebGL is unavailable or disabled in this browser.'
+      : null,
+  );
+
+  // Initialize MapLibre instance & add all cycling sources/layers in strict z-order
   useEffect(() => {
-    if (!containerRef.current) return;
+    if (!containerRef.current || mapRef.current || webglError) return;
 
-    const mobile = isMobileViewport();
-    const { center, zoom } = getDefaultViewport(mobile);
+    const mobileMediaQuery =
+      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia(MOBILE_VIEWPORT_MEDIA_QUERY)
+        : null;
+    const getMinZoom = () =>
+      (mobileMediaQuery ? mobileMediaQuery.matches : isMobileViewport())
+        ? GLASGOW_MOBILE_MIN_ZOOM
+        : GLASGOW_MIN_ZOOM;
+    const defaults = getDefaultViewport(
+      mobileMediaQuery ? mobileMediaQuery.matches : isMobileViewport(),
+    );
 
-    const map = new maplibregl.Map({
-      container: containerRef.current,
-      style: CARTO_VOYAGER_STYLE,
-      center,
-      zoom,
-      minZoom: mobile ? GLASGOW_MOBILE_MIN_ZOOM : GLASGOW_MIN_ZOOM,
-      maxZoom: GLASGOW_MAX_ZOOM,
-      maxBounds: GLASGOW_MAX_BOUNDS,
-      attributionControl: false,
-    });
+    let map: maplibregl.Map;
+    try {
+      map = new maplibregl.Map({
+        container: containerRef.current,
+        style: CARTO_VOYAGER_STYLE,
+        center: initialViewport ? [initialViewport.lng, initialViewport.lat] : defaults.center,
+        zoom: initialViewport?.zoom ?? defaults.zoom,
+        minZoom: getMinZoom(),
+        maxZoom: GLASGOW_MAX_ZOOM,
+        maxPitch: 0,
+        dragRotate: false,
+        pitchWithRotate: false,
+        touchPitch: false,
+        maxBounds: GLASGOW_MAX_BOUNDS,
+        maxTileCacheZoomLevels: 8,
+        pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
+        fadeDuration: 0,
+        attributionControl: false,
+      });
+    } catch {
+      setWebglError('Could not initialize the interactive WebGL map.');
+      return;
+    }
 
-    map.addControl(new maplibregl.NavigationControl({ showCompass: true }), 'top-right');
+    const handleMobileMediaChange = () => {
+      map.setMinZoom(getMinZoom());
+    };
+    mobileMediaQuery?.addEventListener('change', handleMobileMediaChange);
+
+    const canvas = map.getCanvas();
+    const handleContextLost = (e: Event) => {
+      e.preventDefault();
+      setWebglError('The browser graphics context (WebGL) was lost.');
+    };
+    canvas.addEventListener('webglcontextlost', handleContextLost);
+
     map.addControl(
-      new maplibregl.AttributionControl({
-        compact: true,
-        customAttribution: '© OpenStreetMap contributors, © CARTO',
-      }),
-      'bottom-right',
+      new maplibregl.NavigationControl({ showCompass: false }),
+      'top-right',
     );
 
     const uninstallTouchLock = installExclusiveTouchZoomRotate(map);
 
     map.on('load', () => {
+      applyCyclingFocusedBasemapStyle(map);
+      // 1. Add GeoJSON sources for every cycling layer
+      for (const layer of CYCLING_LAYERS) {
+        if (layer.isLocalOnly) continue;
+        const sourceId = getSourceId(layer.id);
+        if (layer.clustered) {
+          map.addSource(sourceId, {
+            type: 'geojson',
+            data: EMPTY_FC,
+            cluster: true,
+            clusterMaxZoom: 14,
+            clusterRadius: 42,
+          });
+        } else {
+          map.addSource(sourceId, {
+            type: 'geojson',
+            data: EMPTY_FC,
+          });
+        }
+      }
+
+      // 2. Add line layers (all casings → all lines → all hit targets) beneath basemap labels
+      const labelBeforeId = findFirstBasemapLabelLayerId(map.getStyle()?.layers);
+      for (const spec of buildOrderedLineLayerSpecs(LINE_LAYER_ORDER)) {
+        map.addLayer(spec, labelBeforeId);
+      }
+
+      // 3. Register composite circular icon badges & add point/clustered layers (above lines)
+      registerPointMarkerImages(map);
+      for (const layerId of POINT_LAYER_ORDER) {
+        for (const spec of buildPointLayerSpecs(layerId)) {
+          map.addLayer(spec);
+        }
+      }
+
+      // 4. Add Reference Landmarks on top (toggleable via sidebar)
       map.addSource('glasgow-landmarks', {
         type: 'geojson',
         data: GLASGOW_LANDMARKS_GEOJSON,
@@ -89,19 +225,212 @@ export function CyclingMap({ focusPoint, userLocation }: CyclingMapProps) {
           'text-halo-width': 1.6,
         },
       });
+
+      // 5. Build interactive layer lists (points prioritized over lines for tapping)
+      const clusterLayerIds = POINT_LAYER_ORDER.filter((id) => LAYER_BY_ID[id]?.clustered).map(
+        (id) => `layer-${id}-clusters`,
+      );
+      const pointInteractiveIds = [...POINT_LAYER_ORDER]
+        .reverse()
+        .flatMap((id) => getInteractiveMapLayerIds(id));
+      const lineInteractiveIds = [...LINE_LAYER_ORDER]
+        .reverse()
+        .flatMap((id) => getInteractiveMapLayerIds(id));
+      const allInteractiveIds = [...clusterLayerIds, ...pointInteractiveIds, ...lineInteractiveIds];
+
+      // Pointer cursor via per-layer events (avoids queryRenderedFeatures on every mousemove)
+      for (const mapLayerId of allInteractiveIds) {
+        if (!map.getLayer(mapLayerId)) continue;
+        map.on('mouseenter', mapLayerId, () => {
+          hoveredLayersRef.current.add(mapLayerId);
+          map.getCanvas().style.cursor = 'pointer';
+        });
+        map.on('mouseleave', mapLayerId, () => {
+          hoveredLayersRef.current.delete(mapLayerId);
+          if (hoveredLayersRef.current.size === 0) {
+            map.getCanvas().style.cursor = '';
+          }
+        });
+      }
+
+      map.on('click', (e) => {
+        const isCoarsePointer =
+          typeof window !== 'undefined' &&
+          window.matchMedia?.('(pointer: coarse)').matches;
+        const pointQueryGeometry:
+          | maplibregl.PointLike
+          | [maplibregl.PointLike, maplibregl.PointLike] = isCoarsePointer
+          ? [
+              [e.point.x - 8, e.point.y - 8],
+              [e.point.x + 8, e.point.y + 8],
+            ]
+          : e.point;
+
+        // First check cluster expansion
+        const clusterHits = map.queryRenderedFeatures(pointQueryGeometry, {
+          layers: clusterLayerIds,
+        });
+        if (clusterHits.length > 0) {
+          const hit = clusterHits[0];
+          const clusterId = hit.properties?.cluster_id as number | undefined;
+          const srcId = hit.source;
+          const src = map.getSource(srcId) as maplibregl.GeoJSONSource | undefined;
+          const anchor = getGeometryAnchor(hit.geometry);
+          if (src && typeof clusterId === 'number' && anchor) {
+            void src
+              .getClusterExpansionZoom(clusterId)
+              .then((zoom) => {
+                map.easeTo({ center: anchor, zoom: Math.min(zoom + 0.5, GLASGOW_MAX_ZOOM) });
+              })
+              .catch(() => {
+                map.easeTo({ center: anchor, zoom: Math.min(map.getZoom() + 1.5, GLASGOW_MAX_ZOOM) });
+              });
+          }
+          return;
+        }
+
+        // Next check points (higher tap priority than underlying lines)
+        const pointHits = map.queryRenderedFeatures(pointQueryGeometry, {
+          layers: pointInteractiveIds,
+        });
+        const lineHits =
+          pointHits.length === 0
+            ? map.queryRenderedFeatures(e.point, { layers: lineInteractiveIds })
+            : [];
+        const chosen = pointHits[0] ?? lineHits[0];
+
+        if (!chosen) {
+          onSelectFeatureRef.current(null);
+          return;
+        }
+
+        const props = (chosen.properties ?? {}) as Record<string, unknown>;
+        const layerId = props.layerId as LayerId | undefined;
+        if (!layerId) return;
+
+        const anchor = getGeometryAnchor(chosen.geometry) ?? [e.lngLat.lng, e.lngLat.lat];
+        onSelectFeatureRef.current({
+          id: String(props.id ?? chosen.id ?? ''),
+          layerId,
+          properties: props,
+          coordinates: anchor,
+        });
+      });
+
+      setMapReady(true);
     });
 
     mapRef.current = map;
 
     return () => {
+      mobileMediaQuery?.removeEventListener('change', handleMobileMediaChange);
       uninstallTouchLock();
+      canvas.removeEventListener('webglcontextlost', handleContextLost);
+      hoveredLayersRef.current.clear();
+      syncedDataRef.current = {};
       searchMarkerRef.current?.remove();
       userMarkerRef.current?.remove();
+      selectedMarkerRef.current?.remove();
       map.remove();
       mapRef.current = null;
+      setMapReady(false);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Sync GeoJSON data into MapLibre sources only for layers whose data changed
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+
+    for (const layer of CYCLING_LAYERS) {
+      if (layer.isLocalOnly) continue;
+      const data = layerData[layer.id];
+      if (!data || syncedDataRef.current[layer.id] === data) continue;
+      const source = map.getSource(getSourceId(layer.id)) as maplibregl.GeoJSONSource | undefined;
+      if (!source) continue;
+      source.setData(data);
+      syncedDataRef.current[layer.id] = data;
+    }
+  }, [layerData, mapReady]);
+
+  // Sync layer visibility
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+
+    for (const layer of CYCLING_LAYERS) {
+      const visibility = visibleLayers.has(layer.id) ? 'visible' : 'none';
+      for (const subId of getAllSubLayerIds(layer.id)) {
+        if (map.getLayer(subId)) {
+          map.setLayoutProperty(subId, 'visibility', visibility);
+          if (visibility === 'none' && hoveredLayersRef.current.delete(subId)) {
+            if (hoveredLayersRef.current.size === 0) {
+              map.getCanvas().style.cursor = '';
+            }
+          }
+        }
+      }
+    }
+  }, [visibleLayers, mapReady]);
+
+  // Sync Official Cycle Routes tier filter & "Segregated & traffic-free only" NCN filter
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+
+    const gccFilter = buildGccTierFilter(visibleGccTiers);
+    for (const subId of getAllSubLayerIds('gcc-cycle-routes')) {
+      if (map.getLayer(subId)) {
+        map.setFilter(subId, gccFilter);
+      }
+    }
+    for (const subId of getAllSubLayerIds('sustrans-ncn')) {
+      if (map.getLayer(subId)) {
+        map.setFilter(subId, segregatedOnly ? SEGREGATED_ONLY_FILTER_NCN : null);
+      }
+    }
+  }, [visibleGccTiers, segregatedOnly, mapReady]);
+
+  // Highlight selected feature with a crisp marker ring matching the feature's colour
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+
+    selectedMarkerRef.current?.remove();
+    selectedMarkerRef.current = null;
+
+    if (!selectedFeature) return;
+
+    const color = getFeatureColor(selectedFeature);
+    const el = document.createElement('div');
+    if (hasMarkerIcon(selectedFeature.layerId)) {
+      el.className =
+        'flex h-7 w-7 items-center justify-center rounded-full border-[2.5px] border-white text-white shadow-lg ring-4';
+      el.appendChild(createMarkerIconSvgElement(selectedFeature.layerId, 'h-4 w-4'));
+    } else {
+      el.className = 'h-5 w-5 rounded-full border-[3px] border-white shadow-lg ring-4';
+    }
+    el.style.backgroundColor = color;
+    el.style.setProperty('--tw-ring-color', `color-mix(in srgb, ${color} 30%, transparent)`);
+    selectedMarkerRef.current = new maplibregl.Marker({ element: el })
+      .setLngLat(selectedFeature.coordinates)
+      .addTo(map);
+  }, [selectedFeature, mapReady]);
+
+  // Fly to search / selected / located target
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !flyToTarget) return;
+
+    map.flyTo({
+      center: [flyToTarget.lng, flyToTarget.lat],
+      zoom: flyToTarget.zoom ?? 15,
+      essential: true,
+    });
+  }, [flyToTarget]);
+
+  // Show or clear address search marker (matches Glasgow Parking Map)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -109,19 +438,18 @@ export function CyclingMap({ focusPoint, userLocation }: CyclingMapProps) {
     searchMarkerRef.current?.remove();
     searchMarkerRef.current = null;
 
-    if (!focusPoint) return;
+    if (!searchMarker) return;
 
-    searchMarkerRef.current = new maplibregl.Marker({ color: PALETTE.searchPin })
-      .setLngLat([focusPoint.lng, focusPoint.lat])
+    const el = document.createElement('div');
+    el.className =
+      'h-5 w-5 rounded-full border-2 border-white bg-[#E05363] shadow-lg ring-4 ring-[#E05363]/25';
+
+    searchMarkerRef.current = new maplibregl.Marker({ element: el })
+      .setLngLat(searchMarker)
       .addTo(map);
+  }, [searchMarker]);
 
-    map.flyTo({
-      center: [focusPoint.lng, focusPoint.lat],
-      zoom: focusPoint.zoom ?? 15,
-      essential: true,
-    });
-  }, [focusPoint]);
-
+  // Show user geolocation dot (matches Glasgow Parking Map)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -131,16 +459,28 @@ export function CyclingMap({ focusPoint, userLocation }: CyclingMapProps) {
 
     if (!userLocation) return;
 
-    userMarkerRef.current = new maplibregl.Marker({ color: PALETTE.userLocation })
+    const el = document.createElement('div');
+    el.className =
+      'h-5 w-5 rounded-full border-2 border-white bg-[#1987BD] shadow-lg ring-4 ring-[#1987BD]/30';
+
+    userMarkerRef.current = new maplibregl.Marker({ element: el })
       .setLngLat([userLocation.lng, userLocation.lat])
       .addTo(map);
-
-    map.flyTo({
-      center: [userLocation.lng, userLocation.lat],
-      zoom: 14.8,
-      essential: true,
-    });
   }, [userLocation]);
+
+  if (webglError) {
+    return (
+      <div className="flex h-full w-full items-center justify-center bg-slate-100 p-6">
+        <div className="max-w-md rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-lg">
+          <AlertTriangle className="mx-auto h-8 w-8 text-amber-500" />
+          <h2 className="mt-3 text-lg font-bold text-slate-900">
+            Interactive Map Unavailable
+          </h2>
+          <p className="mt-1.5 text-base text-slate-600">{webglError}</p>
+        </div>
+      </div>
+    );
+  }
 
   return <div ref={containerRef} className="h-full w-full" aria-label="Glasgow Cycling Map" />;
 }

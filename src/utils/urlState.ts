@@ -1,23 +1,40 @@
 import type { LayerId } from '../types/cycling';
 
 const FEATURE_ID_PREFIX_TO_LAYER: Array<[prefix: string, layerId: LayerId]> = [
-  ['cycleway-', 'cycle-network'],
-  ['ncn-', 'ncn-routes'],
-  ['ovo-', 'ovo-bikes'],
+  ['gcc-route-', 'gcc-cycle-routes'],
+  ['ncn-', 'sustrans-ncn'],
+  ['cityway-', 'city-ways'],
+  ['corepath-', 'core-paths'],
+  ['gritted-', 'gritted-cycleways'],
+  ['mph20-', 'streets-20mph'],
   ['rack-', 'bike-parking'],
   ['hangar-', 'bike-hangars'],
+  ['rail-', 'rail-stations'],
+  ['subway-', 'subway-stations'],
   ['repair-', 'repair-stations'],
-  ['hub-', 'rail-cycle-hubs'],
+  ['shop-', 'bike-shops'],
+  ['water-', 'drinking-water'],
+  ['toilet-', 'public-toilets'],
+  ['mural-', 'mural-trail'],
 ];
 
 const VALID_LAYER_IDS = new Set<LayerId>([
-  'cycle-network',
-  'ncn-routes',
-  'ovo-bikes',
+  'gcc-cycle-routes',
+  'sustrans-ncn',
+  'city-ways',
+  'core-paths',
+  'gritted-cycleways',
+  'streets-20mph',
   'bike-parking',
   'bike-hangars',
+  'rail-stations',
+  'subway-stations',
   'repair-stations',
-  'rail-cycle-hubs',
+  'bike-shops',
+  'drinking-water',
+  'public-toilets',
+  'mural-trail',
+  'landmarks',
 ]);
 
 export interface InitialViewport {

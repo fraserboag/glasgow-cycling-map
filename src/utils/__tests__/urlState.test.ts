@@ -8,16 +8,20 @@ import {
 
 describe('urlState', () => {
   it('infers cycling layer IDs from feature prefixes', () => {
-    expect(inferLayerIdFromFeatureId('cycleway-123')).toBe('cycle-network');
-    expect(inferLayerIdFromFeatureId('ovo-42')).toBe('ovo-bikes');
-    expect(inferLayerIdFromFeatureId('repair-9')).toBe('repair-stations');
+    expect(inferLayerIdFromFeatureId('gcc-route-123')).toBe('gcc-cycle-routes');
+    expect(inferLayerIdFromFeatureId('ncn-48')).toBe('sustrans-ncn');
+    expect(inferLayerIdFromFeatureId('hangar-od-X001')).toBe('bike-hangars');
+    expect(inferLayerIdFromFeatureId('subway-hillhead')).toBe('subway-stations');
+    expect(inferLayerIdFromFeatureId('repair-n9')).toBe('repair-stations');
+    expect(inferLayerIdFromFeatureId('mural-1')).toBe('mural-trail');
     expect(inferLayerIdFromFeatureId('unknown-1')).toBeNull();
   });
 
   it('parses valid layer query parameters and ignores unknown ones', () => {
-    expect(parseInitialLayers('?layers=cycle-network,ovo-bikes,invalid')).toEqual([
-      'cycle-network',
-      'ovo-bikes',
+    expect(parseInitialLayers('?layers=gcc-cycle-routes,bike-hangars,landmarks,invalid')).toEqual([
+      'gcc-cycle-routes',
+      'bike-hangars',
+      'landmarks',
     ]);
   });
 
@@ -31,7 +35,7 @@ describe('urlState', () => {
   });
 
   it('parses shared feature IDs', () => {
-    expect(parseSharedFeatureId('?id=ovo-12')).toBe('ovo-12');
-    expect(parseSharedFeatureId('?selected=rack-99')).toBe('rack-99');
+    expect(parseSharedFeatureId('?id=hangar-od-X012')).toBe('hangar-od-X012');
+    expect(parseSharedFeatureId('?selected=rack-n99')).toBe('rack-n99');
   });
 });

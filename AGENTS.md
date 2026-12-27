@@ -1,6 +1,6 @@
 # AGENTS.md — Glasgow Cycling Map
 
-This project is the sister app to **Glasgow Parking Map** (`../glasgow-parking-map`), built on the exact same high-traffic, mobile-first mapping stack, adapted for Glasgow cycling infrastructure: cycle lanes, traffic-free routes, National Cycle Network (NCN), live OVO Bikes (Nextbike Glasgow), bike parking, residential hangars, rail/subway cycle hubs, and public repair stations.
+This project is the sister app to **Glasgow Parking Map** (`../glasgow-parking-map`), built on the exact same high-traffic, mobile-first mapping stack, adapted for Glasgow cycling infrastructure: official GCC cycle routes, Sustrans National Cycle Network (NCN), named City Ways, Glasgow Core Paths, winter gritted cycleways, 20mph streets, city centre shelters, bike racks, hangars, ScotRail & Glasgow Subway stations, public repair stands, bike shops, drinking water, public toilets, and the Glasgow Mural Trail.
 
 Read `ARCHITECTURE.md` and `DATA_SOURCES.md` before making major architectural or data-layer decisions.
 
@@ -23,7 +23,6 @@ Read `ARCHITECTURE.md` and `DATA_SOURCES.md` before making major architectural o
      - Bundled fallback GeoJSON in `public/data/fallback/<layer-id>.geojson` for instant first paint.
      - Server-side Vercel edge-cached proxy (`/api/cycling-layer?id=<id>`) with `Cache-Control: public, s-maxage=86400, stale-while-revalidate=604800`.
      - Weekly automated refresh via `scripts/update-snapshots.mjs` + `.github/workflows/update-snapshots.yml`.
-   - **Live feeds (OVO Bikes / Nextbike GBFS `station_status.json`)** MUST use a dedicated short-TTL edge proxy (e.g. `s-maxage=60, stale-while-revalidate=120`) merged with cached `station_information.json` metadata.
 2. **LineString layers are first-class citizens.**
    - Cycleways on Carto Voyager need a white casing layer underneath for contrast, zoom-interpolated line widths, clear colour differentiation by infrastructure quality (segregated / traffic-free / on-road / quietway / NCN), and a wider transparent hit-target layer for effortless mobile tapping.
 3. **Mobile UX polish is non-negotiable.**
@@ -34,7 +33,7 @@ Read `ARCHITECTURE.md` and `DATA_SOURCES.md` before making major architectural o
    - Directions links should use cycling mode (`travelmode=bicycling` for Google Maps).
 5. **Security & Attribution.**
    - Keep CSP headers in `vercel.json` tight; update `connect-src` only when a verified browser-side endpoint is intentionally allowed.
-   - Always credit data licences accurately (Open Government Licence v3.0 for GCC/GlasgowGIS, ODbL for OpenStreetMap, GBFS/Nextbike attribution for OVO Bikes).
+   - Always credit data licences accurately (Open Government Licence v3.0 for GCC/GlasgowGIS, Sustrans Open Data, ODbL for OpenStreetMap, CC BY 4.0 for Great British Toilet Map).
 
 ---
 

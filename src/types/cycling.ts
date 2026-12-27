@@ -1,13 +1,35 @@
 export type LayerId =
-  | 'cycle-network'
-  | 'ncn-routes'
-  | 'ovo-bikes'
+  | 'gcc-cycle-routes'
+  | 'sustrans-ncn'
+  | 'city-ways'
+  | 'core-paths'
+  | 'gritted-cycleways'
+  | 'streets-20mph'
   | 'bike-parking'
   | 'bike-hangars'
+  | 'rail-stations'
+  | 'subway-stations'
   | 'repair-stations'
-  | 'rail-cycle-hubs';
+  | 'bike-shops'
+  | 'drinking-water'
+  | 'public-toilets'
+  | 'mural-trail'
+  | 'landmarks';
 
-export type LayerCategory = 'routes' | 'bike-share' | 'parking-storage' | 'support';
+export type GccRouteTier = 'segregated' | 'traffic-free' | 'on-road' | 'quietway';
+
+export interface GccRouteTierConfig {
+  id: GccRouteTier;
+  label: string;
+  color: string;
+}
+
+export type LayerCategory =
+  | 'routes'
+  | 'parking-storage'
+  | 'rail-subway'
+  | 'support-leisure'
+  | 'misc';
 
 export type LayerGeometryType = 'line' | 'point' | 'polygon';
 
@@ -17,13 +39,14 @@ export interface LayerConfig {
   shortName: string;
   description: string;
   category: LayerCategory;
-  url: string;
-  /** When true, client always requests the Vercel edge proxy (never direct upstream). */
-  proxyOnly?: boolean;
+  /** Edge proxy URL (e.g. `/api/cycling-layer?id=...`), empty for local layers. */
+  proxyUrl?: string;
   /** Bundled GeoJSON snapshot served from `public/data/fallback/` for instant first paint. */
   fallbackUrl?: string;
-  /** Short-TTL live feed (e.g. OVO Bikes GBFS status) rather than 7-day localStorage cache. */
-  isLiveFeed?: boolean;
+  /** True for local static overlays bundled in code (e.g. Glasgow Landmarks). */
+  isLocalOnly?: boolean;
+  /** True for high-density point layers that should cluster up to z14. */
+  clustered?: boolean;
   geometryType: LayerGeometryType;
   color: string;
   strokeColor: string;
@@ -39,6 +62,7 @@ export interface LayerLoadState {
   featureCount: number;
   error?: string;
   fromFallback?: boolean;
+  message?: string;
   lastUpdated?: number;
 }
 

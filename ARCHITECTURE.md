@@ -17,11 +17,6 @@ This document captures the proven patterns refined in `glasgow-parking-map` so `
    - `scripts/update-snapshots.mjs` shares the exact same fetcher functions in `lib/cyclingLayers.mjs` as `api/cycling-layer.ts`.
    - `.github/workflows/update-snapshots.yml` runs every Monday off-peak and commits updated snapshots only when files actually change.
 
-### Live Feed Layer (OVO Bikes / Nextbike Glasgow GBFS)
-- Split static metadata (`station_information.json`, cached 24h) from live counts (`station_status.json`, cached `s-maxage=60, stale-while-revalidate=120`).
-- Merge in `/api/ovo-bikes.ts` into a GeoJSON `FeatureCollection<Point>` with normalized properties (`bikesAvailable`, `ebikesAvailable`, `docksAvailable`, `isRenting`, `lastReported`).
-- Colour-code markers by availability (`PALETTE.ovoAvailable` / `PALETTE.ovoLow` / `PALETTE.ovoEmpty`) and allow manual refresh in the UI.
-
 ---
 
 ## 2. MapLibre GL JS Styling Patterns

@@ -1,0 +1,637 @@
+import type maplibregl from 'maplibre-gl';
+import type { ExpressionSpecification, LayerSpecification } from 'maplibre-gl';
+import { ALL_GCC_ROUTE_TIERS, LAYER_BY_ID } from './layers';
+import {
+  MARKER_ICON_GLYPHS,
+  drawMarkerIconGlyph,
+  hasMarkerIcon,
+  type PointLayerId,
+} from './markerIcons';
+import { BASEMAP_PALETTE, PALETTE } from './palette';
+import type { GccRouteTier, LayerId } from '../types/cycling';
+import type { SelectedFeature } from '../utils/geometry';
+
+/**
+ * Render ordering from bottom → top on Carto Voyager:
+ *  1. Low-priority line layers (20mph streets, core paths)
+ *  2. Core cycle routes (GCC Official Cycle Routes, City Ways, Sustrans NCN)
+ *  3. Winter gritted highlight overlay
+ *  4. Clustered point layers (bike parking, bike hangars, public toilets)
+ *  5. High-priority point pins (rail, subway, repair, bike shops, water, murals)
+ *  6. Reference Glasgow landmarks
+ */
+export const LINE_LAYER_ORDER: LayerId[] = [
+  'streets-20mph',
+  'core-paths',
+  'gcc-cycle-routes',
+  'city-ways',
+  'sustrans-ncn',
+  'gritted-cycleways',
+];
+
+export const POINT_LAYER_ORDER: PointLayerId[] = [
+  'public-toilets',
+  'bike-parking',
+  'bike-hangars',
+  'drinking-water',
+  'mural-trail',
+  'bike-shops',
+  'repair-stations',
+  'rail-stations',
+  'subway-stations',
+];
+
+export function getPointMarkerImageId(layerId: LayerId): string {
+  return `marker-${layerId}`;
+}
+
+/**
+ * Draws a composite circular map pin (soft drop shadow + crisp white ring with hairline
+ * edge + colored disc + centered white icon glyph) onto a 96x96 offscreen canvas (pixelRatio 3).
+ * Matches Glasgow Parking Map's atomic coin-stacking badge renderer.
+ */
+function createBadgePinImageData(
+  fillColor: string,
+  iconBox: number,
+  drawGlyph: (ctx: CanvasRenderingContext2D) => void,
+): ImageData | null {
+  if (typeof document === 'undefined') return null;
+  const size = 96;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const center = size / 2;
+  const outerRadius = 39;
+  const innerRadius = 33.5;
+
+  // Grounded white outer disc with soft shadow
+  ctx.save();
+  ctx.shadowColor = 'rgba(15, 23, 42, 0.28)';
+  ctx.shadowBlur = 6;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 2.5;
+  ctx.beginPath();
+  ctx.arc(center, center, outerRadius, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.restore();
+
+  // Subtle hairline outer stroke so pins remain distinct on light roads and when stacked
+  ctx.beginPath();
+  ctx.arc(center, center, outerRadius, 0, Math.PI * 2);
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.14)';
+  ctx.stroke();
+
+  // Colored inner disc
+  ctx.beginPath();
+  ctx.arc(center, center, innerRadius, 0, Math.PI * 2);
+  ctx.fillStyle = fillColor;
+  ctx.fill();
+
+  // Centered white glyph (drawn in a 24x24 viewBox)
+  const offset = (size - iconBox) / 2;
+  ctx.save();
+  ctx.translate(offset, offset);
+  ctx.scale(iconBox / 24, iconBox / 24);
+  drawGlyph(ctx);
+  ctx.restore();
+
+  return ctx.getImageData(0, 0, size, size);
+}
+
+/**
+ * Registers high-DPI composite circular badge icons for every point layer on the MapLibre instance.
+ */
+export function registerPointMarkerImages(map: maplibregl.Map): void {
+  for (const layerId of POINT_LAYER_ORDER) {
+    const imageId = getPointMarkerImageId(layerId);
+    if (map.hasImage(imageId)) continue;
+    const config = LAYER_BY_ID[layerId];
+    const glyph = MARKER_ICON_GLYPHS[layerId];
+    if (!config || !glyph) continue;
+
+    const imageData = createBadgePinImageData(config.color, glyph.canvasIconBox, (ctx) => {
+      drawMarkerIconGlyph(ctx, layerId);
+    });
+    if (imageData) {
+      map.addImage(imageId, imageData, { pixelRatio: 3 });
+    }
+  }
+}
+
+const GCC_TIER_COLOR_BY_ID: Record<GccRouteTier, string> = {
+  segregated: PALETTE.cycleSegregated,
+  'traffic-free': PALETTE.cycleTrafficFree,
+  'on-road': PALETTE.cycleOnRoad,
+  quietway: PALETTE.cycleQuietway,
+};
+
+/**
+ * Resolves the map display colour for a selected feature (route or point),
+ * matching per-tier styling on Official Cycle Routes and layer colours elsewhere.
+ */
+export function getFeatureColor(
+  feature: Pick<SelectedFeature, 'layerId' | 'properties'>,
+): string {
+  if (feature.layerId === 'gcc-cycle-routes') {
+    const tier = feature.properties.tier as GccRouteTier | undefined;
+    if (tier && tier in GCC_TIER_COLOR_BY_ID) {
+      return GCC_TIER_COLOR_BY_ID[tier];
+    }
+    return PALETTE.cycleSegregated;
+  }
+  return LAYER_BY_ID[feature.layerId]?.color ?? PALETTE.brand;
+}
+
+export const GCC_TIER_COLOR_EXPRESSION: ExpressionSpecification = [
+  'match',
+  ['get', 'tier'],
+  'segregated',
+  PALETTE.cycleSegregated,
+  'traffic-free',
+  PALETTE.cycleTrafficFree,
+  'on-road',
+  PALETTE.cycleOnRoad,
+  'quietway',
+  PALETTE.cycleQuietway,
+  PALETTE.cycleSegregated,
+];
+
+export const SEGREGATED_ONLY_FILTER_GCC: ExpressionSpecification = [
+  'in',
+  ['get', 'tier'],
+  ['literal', ['segregated', 'traffic-free']],
+];
+
+export const SEGREGATED_ONLY_FILTER_NCN: ExpressionSpecification = [
+  '==',
+  ['get', 'tier'],
+  'traffic-free',
+];
+
+export function buildGccTierFilter(
+  visibleTiers: ReadonlySet<GccRouteTier>,
+): ExpressionSpecification | null {
+  if (visibleTiers.size === ALL_GCC_ROUTE_TIERS.length) {
+    return null;
+  }
+  return ['in', ['get', 'tier'], ['literal', Array.from(visibleTiers)]];
+}
+
+export function getSourceId(layerId: LayerId): string {
+  return `src-${layerId}`;
+}
+
+export function getInteractiveMapLayerIds(layerId: LayerId): string[] {
+  const config = LAYER_BY_ID[layerId];
+  if (!config || layerId === 'landmarks') return [];
+  if (config.geometryType === 'line') {
+    return [`layer-${layerId}-hit`];
+  }
+  if (config.clustered) {
+    return [`layer-${layerId}-unclustered`];
+  }
+  return [`layer-${layerId}-points`];
+}
+
+export function getAllSubLayerIds(layerId: LayerId): string[] {
+  if (layerId === 'landmarks') {
+    return ['glasgow-landmarks-dots', 'glasgow-landmarks-labels'];
+  }
+  const config = LAYER_BY_ID[layerId];
+  if (!config) return [];
+  if (config.geometryType === 'line') {
+    return [`layer-${layerId}-casing`, `layer-${layerId}-line`, `layer-${layerId}-hit`];
+  }
+  if (config.clustered) {
+    return [
+      `layer-${layerId}-clusters`,
+      `layer-${layerId}-cluster-count`,
+      `layer-${layerId}-unclustered`,
+    ];
+  }
+  return [`layer-${layerId}-points`];
+}
+
+export function buildLineLayerSpecs(layerId: LayerId): LayerSpecification[] {
+  const config = LAYER_BY_ID[layerId];
+  const source = getSourceId(layerId);
+  const visibility = config.defaultVisible ? 'visible' : 'none';
+
+  const isGcc = layerId === 'gcc-cycle-routes';
+  const isNcn = layerId === 'sustrans-ncn';
+  const is20mph = layerId === 'streets-20mph';
+  const isGritted = layerId === 'gritted-cycleways';
+  const isCorePath = layerId === 'core-paths';
+
+  const lineWidth: ExpressionSpecification = is20mph
+    ? ['interpolate', ['linear'], ['zoom'], 11, 1.0, 12.5, 1.5, 14, 2.2, 17, 3.8]
+    : isGcc || isNcn
+      ? ['interpolate', ['linear'], ['zoom'], 11, 1.6, 12.5, 2.4, 14, 3.6, 17, 6.0]
+      : ['interpolate', ['linear'], ['zoom'], 11, 1.3, 12.5, 2.0, 14, 3.0, 17, 5.0];
+
+  const casingWidth: ExpressionSpecification = is20mph
+    ? ['interpolate', ['linear'], ['zoom'], 11, 1.6, 12.5, 2.4, 14, 3.4, 17, 5.6]
+    : isGcc || isNcn
+      ? ['interpolate', ['linear'], ['zoom'], 11, 2.4, 12.5, 3.8, 14, 5.6, 17, 8.8]
+      : ['interpolate', ['linear'], ['zoom'], 11, 2.0, 12.5, 3.2, 14, 4.8, 17, 7.6];
+
+  const casingOpacity: ExpressionSpecification = is20mph
+    ? ['interpolate', ['linear'], ['zoom'], 11, 0.35, 13, 0.55]
+    : ['interpolate', ['linear'], ['zoom'], 11, 0.55, 13, 0.85, 15, 0.92];
+
+  const lineColor: string | ExpressionSpecification = isGcc
+    ? GCC_TIER_COLOR_EXPRESSION
+    : config.color;
+
+  const linePaint: Record<string, unknown> = {
+    'line-color': lineColor,
+    'line-width': lineWidth,
+    'line-opacity': is20mph ? 0.65 : isCorePath ? 0.85 : 0.94,
+  };
+
+  if (isGritted) {
+    linePaint['line-dasharray'] = [2.5, 1.5];
+  } else if (is20mph) {
+    linePaint['line-dasharray'] = [1.5, 1.5];
+  }
+
+  return [
+    {
+      id: `layer-${layerId}-casing`,
+      type: 'line',
+      source,
+      layout: {
+        'line-cap': 'round',
+        'line-join': 'round',
+        visibility,
+      },
+      paint: {
+        'line-color': PALETTE.lineCasing,
+        'line-width': casingWidth,
+        'line-opacity': casingOpacity,
+      },
+    },
+    {
+      id: `layer-${layerId}-line`,
+      type: 'line',
+      source,
+      layout: {
+        'line-cap': 'round',
+        'line-join': 'round',
+        visibility,
+      },
+      paint: linePaint as LayerSpecification extends { type: 'line'; paint?: infer P } ? P : never,
+    },
+    {
+      id: `layer-${layerId}-hit`,
+      type: 'line',
+      source,
+      layout: {
+        'line-cap': 'round',
+        'line-join': 'round',
+        visibility,
+      },
+      paint: {
+        'line-color': '#000000',
+        'line-width': 16,
+        'line-opacity': 0,
+      },
+    },
+  ];
+}
+
+/**
+ * Builds all line layer specs grouped by rendering pass:
+ *   1. All white casings (bottom → top)
+ *   2. All coloured route lines (bottom → top)
+ *   3. All transparent tap hit-targets (bottom → top)
+ *
+ * Grouping casings below all lines prevents an upper route layer's white casing
+ * from punching gaps over a lower route layer's coloured line where routes overlap.
+ */
+export function buildOrderedLineLayerSpecs(
+  layerOrder: readonly LayerId[] = LINE_LAYER_ORDER,
+): LayerSpecification[] {
+  const perLayer = layerOrder.map((layerId) => buildLineLayerSpecs(layerId));
+  const casings = perLayer.map(([casing]) => casing);
+  const lines = perLayer.map(([, line]) => line);
+  const hits = perLayer.map(([, , hit]) => hit);
+  return [...casings, ...lines, ...hits];
+}
+
+/**
+ * Finds the first basemap text/symbol label layer that appears *after* all road,
+ * bridge, and tunnel layers, so cycleway lines always render above every road
+ * surface while remaining cleanly beneath street & neighbourhood labels.
+ */
+export function findFirstBasemapLabelLayerId(
+  layers: ReadonlyArray<{ id: string; type: string }> | undefined,
+): string | undefined {
+  if (!layers) return undefined;
+  let lastRoadIndex = -1;
+  for (let i = 0; i < layers.length; i += 1) {
+    const layer = layers[i];
+    if (layer.type === 'line' && /^(road|bridge|tunnel)/i.test(layer.id)) {
+      lastRoadIndex = i;
+    }
+  }
+  return layers
+    .slice(lastRoadIndex + 1)
+    .find((layer) => layer.type === 'symbol' && !/oneway/i.test(layer.id))?.id;
+}
+
+const CLUSTERED_POINT_ICON_SIZE: ExpressionSpecification = [
+  'interpolate',
+  ['linear'],
+  ['zoom'],
+  11,
+  0.54,
+  14,
+  0.66,
+  17,
+  0.86,
+];
+
+const UNCLUSTERED_POINT_ICON_SIZE: ExpressionSpecification = [
+  'interpolate',
+  ['linear'],
+  ['zoom'],
+  11,
+  0.62,
+  14,
+  0.76,
+  17,
+  0.94,
+];
+
+export function buildPointLayerSpecs(layerId: LayerId): LayerSpecification[] {
+  const config = LAYER_BY_ID[layerId];
+  const source = getSourceId(layerId);
+  const visibility = config.defaultVisible ? 'visible' : 'none';
+  const useIconMarker = hasMarkerIcon(layerId);
+
+  if (config.clustered) {
+    return [
+      {
+        id: `layer-${layerId}-clusters`,
+        type: 'circle',
+        source,
+        filter: ['has', 'point_count'],
+        layout: { visibility },
+        paint: {
+          'circle-color': config.color,
+          'circle-radius': ['step', ['get', 'point_count'], 14, 15, 18, 50, 22],
+          'circle-stroke-width': 2,
+          'circle-stroke-color': '#FFFFFF',
+          'circle-opacity': 0.92,
+        },
+      },
+      {
+        id: `layer-${layerId}-cluster-count`,
+        type: 'symbol',
+        source,
+        filter: ['has', 'point_count'],
+        layout: {
+          'text-field': ['get', 'point_count_abbreviated'],
+          'text-font': ['Open Sans Semibold', 'Arial Unicode MS Regular'],
+          'text-size': 11,
+          'text-allow-overlap': true,
+          'text-ignore-placement': true,
+          visibility,
+        },
+        paint: {
+          'text-color': '#FFFFFF',
+        },
+      },
+      useIconMarker
+        ? {
+            id: `layer-${layerId}-unclustered`,
+            type: 'symbol',
+            source,
+            filter: ['!', ['has', 'point_count']],
+            layout: {
+              'icon-image': getPointMarkerImageId(layerId),
+              'icon-size': CLUSTERED_POINT_ICON_SIZE,
+              'icon-allow-overlap': true,
+              'icon-ignore-placement': true,
+              visibility,
+            },
+          }
+        : {
+            id: `layer-${layerId}-unclustered`,
+            type: 'circle',
+            source,
+            filter: ['!', ['has', 'point_count']],
+            layout: { visibility },
+            paint: {
+              'circle-color': config.color,
+              'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 4.5, 15, 7, 17, 9],
+              'circle-stroke-width': 2,
+              'circle-stroke-color': '#FFFFFF',
+            },
+          },
+    ];
+  }
+
+  if (useIconMarker) {
+    return [
+      {
+        id: `layer-${layerId}-points`,
+        type: 'symbol',
+        source,
+        layout: {
+          'icon-image': getPointMarkerImageId(layerId),
+          'icon-size': UNCLUSTERED_POINT_ICON_SIZE,
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
+          visibility,
+        },
+      },
+    ];
+  }
+
+  return [
+    {
+      id: `layer-${layerId}-points`,
+      type: 'circle',
+      source,
+      layout: { visibility },
+      paint: {
+        'circle-color': config.color,
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 5, 14, 7, 17, 9.5],
+        'circle-stroke-width': 2.2,
+        'circle-stroke-color': '#FFFFFF',
+      },
+    },
+  ];
+}
+
+/**
+ * Applies a cycling-focused Carto Voyager basemap style:
+ * calm ground & parks, recessed buildings without 2.5D tops, desaturated cool-grey
+ * road hierarchy (so motor roads recede behind coloured cycle networks), and crisp street labels.
+ */
+export function applyCyclingFocusedBasemapStyle(map: maplibregl.Map): void {
+  const setPaint = (layerId: string, prop: string, value: unknown) => {
+    if (map.getLayer(layerId)) {
+      map.setPaintProperty(layerId, prop, value);
+    }
+  };
+  const setLayout = (layerId: string, prop: string, value: unknown) => {
+    if (map.getLayer(layerId)) {
+      map.setLayoutProperty(layerId, prop, value);
+    }
+  };
+  const setZoomRange = (layerId: string, minzoom: number, maxzoom = 24) => {
+    if (map.getLayer(layerId)) {
+      map.setLayerZoomRange(layerId, minzoom, maxzoom);
+    }
+  };
+
+  setPaint('background', 'background-color', BASEMAP_PALETTE.background);
+  setPaint('landuse_residential', 'fill-color', BASEMAP_PALETTE.residential);
+  setPaint('landuse_residential', 'fill-opacity', 0.45);
+  for (const parkId of ['landcover', 'park_national_park', 'park_nature_reserve', 'landuse']) {
+    setPaint(parkId, 'fill-color', BASEMAP_PALETTE.park);
+  }
+  setPaint('water', 'fill-color', BASEMAP_PALETTE.water);
+  setPaint('water_shadow', 'fill-color', BASEMAP_PALETTE.waterShadow);
+
+  if (map.getLayer('building') && map.getLayer('tunnel_service_case')) {
+    map.moveLayer('building', 'tunnel_service_case');
+  }
+  setPaint('building', 'fill-color', BASEMAP_PALETTE.building);
+  setPaint('building', 'fill-opacity', 0.55);
+  setLayout('building-top', 'visibility', 'none');
+
+  const minorCaseWidth: ExpressionSpecification = [
+    'interpolate', ['linear'], ['zoom'], 12, 0.7, 13, 1.7, 14, 3.2, 15, 5.1, 16, 7.8, 17, 11.4,
+  ];
+  const minorFillWidth: ExpressionSpecification = [
+    'interpolate', ['linear'], ['zoom'], 12, 0.3, 13, 1.0, 14, 2.2, 15, 4.0, 16, 6.4, 17, 9.8,
+  ];
+  const secCaseWidth: ExpressionSpecification = [
+    'interpolate', ['linear'], ['zoom'], 11, 1.0, 12, 1.6, 13, 3.0, 14, 4.9, 15, 7.1, 16, 9.8, 17, 13.2,
+  ];
+  const secFillWidth: ExpressionSpecification = [
+    'interpolate', ['linear'], ['zoom'], 11, 0.6, 12, 1.0, 13, 2.1, 14, 3.8, 15, 5.8, 16, 8.2, 17, 11.4,
+  ];
+  const priCaseWidth: ExpressionSpecification = [
+    'interpolate', ['linear'], ['zoom'], 11, 1.3, 12, 2.0, 13, 3.6, 14, 5.7, 15, 8.0, 16, 10.8, 17, 14.4,
+  ];
+  const priFillWidth: ExpressionSpecification = [
+    'interpolate', ['linear'], ['zoom'], 11, 0.8, 12, 1.3, 13, 2.6, 14, 4.5, 15, 6.6, 16, 9.2, 17, 12.6,
+  ];
+  const majorCaseWidth: ExpressionSpecification = [
+    'interpolate', ['linear'], ['zoom'], 11, 1.7, 12, 2.6, 13, 4.2, 14, 6.4, 15, 8.8, 16, 12.0, 17, 15.8,
+  ];
+  const majorFillWidth: ExpressionSpecification = [
+    'interpolate', ['linear'], ['zoom'], 11, 1.1, 12, 1.8, 13, 3.2, 14, 5.2, 15, 7.4, 16, 10.4, 17, 14.0,
+  ];
+
+  for (const id of ['road_minor_case', 'bridge_minor_case']) {
+    setPaint(id, 'line-color', BASEMAP_PALETTE.roadMinorCase);
+    setPaint(id, 'line-width', minorCaseWidth);
+  }
+  for (const id of ['road_minor_fill', 'bridge_minor_fill']) {
+    setZoomRange(id, 13);
+    setPaint(id, 'line-color', BASEMAP_PALETTE.roadMinorFill);
+    setPaint(id, 'line-width', minorFillWidth);
+  }
+  for (const id of ['road_service_case', 'bridge_service_case']) {
+    setPaint(id, 'line-color', BASEMAP_PALETTE.roadServiceCase);
+  }
+  for (const id of ['road_service_fill', 'bridge_service_fill']) {
+    setPaint(id, 'line-color', BASEMAP_PALETTE.roadServiceFill);
+  }
+
+  for (const id of ['road_sec_case_noramp', 'bridge_sec_case']) {
+    setPaint(id, 'line-color', BASEMAP_PALETTE.roadSecCase);
+    setPaint(id, 'line-width', secCaseWidth);
+  }
+  for (const id of ['road_sec_fill_noramp', 'bridge_sec_fill']) {
+    setPaint(id, 'line-color', BASEMAP_PALETTE.roadSecFill);
+    setPaint(id, 'line-width', secFillWidth);
+  }
+
+  for (const id of ['road_pri_case_noramp', 'bridge_pri_case']) {
+    setPaint(id, 'line-color', BASEMAP_PALETTE.roadPriCase);
+    setPaint(id, 'line-width', priCaseWidth);
+  }
+  for (const id of ['road_pri_fill_noramp', 'bridge_pri_fill']) {
+    setPaint(id, 'line-color', BASEMAP_PALETTE.roadPriFill);
+    setPaint(id, 'line-width', priFillWidth);
+  }
+  setPaint('road_pri_case_ramp', 'line-color', BASEMAP_PALETTE.roadPriCase);
+  setPaint('road_pri_fill_ramp', 'line-color', BASEMAP_PALETTE.roadPriFill);
+
+  for (const id of [
+    'road_trunk_case_noramp',
+    'road_mot_case_noramp',
+    'bridge_trunk_case',
+    'bridge_mot_case',
+  ]) {
+    setPaint(id, 'line-color', BASEMAP_PALETTE.roadMajorCase);
+    setPaint(id, 'line-width', majorCaseWidth);
+  }
+  for (const id of [
+    'road_trunk_fill_noramp',
+    'road_mot_fill_noramp',
+    'bridge_trunk_fill',
+    'bridge_mot_fill',
+  ]) {
+    setPaint(id, 'line-color', BASEMAP_PALETTE.roadMajorFill);
+    setPaint(id, 'line-width', majorFillWidth);
+  }
+  for (const id of ['road_trunk_case_ramp', 'road_mot_case_ramp']) {
+    setPaint(id, 'line-color', BASEMAP_PALETTE.roadMajorCase);
+  }
+  for (const id of ['road_trunk_fill_ramp', 'road_mot_fill_ramp']) {
+    setPaint(id, 'line-color', BASEMAP_PALETTE.roadMajorFill);
+  }
+
+  setPaint('tunnel_minor_case', 'line-color', BASEMAP_PALETTE.tunnelMinorCase);
+  setZoomRange('tunnel_minor_fill', 13);
+  setPaint('tunnel_minor_fill', 'line-color', BASEMAP_PALETTE.tunnelMinorFill);
+  setPaint('tunnel_sec_case', 'line-color', BASEMAP_PALETTE.tunnelSecCase);
+  setPaint('tunnel_sec_fill', 'line-color', BASEMAP_PALETTE.tunnelSecFill);
+  setPaint('tunnel_pri_case', 'line-color', BASEMAP_PALETTE.tunnelPriCase);
+  setPaint('tunnel_pri_fill', 'line-color', BASEMAP_PALETTE.tunnelPriFill);
+  for (const id of ['tunnel_trunk_case', 'tunnel_mot_case']) {
+    setPaint(id, 'line-color', BASEMAP_PALETTE.tunnelMajorCase);
+  }
+  for (const id of ['tunnel_trunk_fill', 'tunnel_mot_fill']) {
+    setPaint(id, 'line-color', BASEMAP_PALETTE.tunnelMajorFill);
+  }
+
+  setZoomRange('roadname_major', 12);
+  setPaint('roadname_major', 'text-color', BASEMAP_PALETTE.labelMajor);
+  setPaint('roadname_major', 'text-halo-color', BASEMAP_PALETTE.labelHalo);
+  setPaint('roadname_major', 'text-halo-width', 1.6);
+  setLayout('roadname_major', 'text-size', ['interpolate', ['linear'], ['zoom'], 13, 10.5, 15, 11.5, 17, 13]);
+
+  setZoomRange('roadname_pri', 12);
+  setPaint('roadname_pri', 'text-color', BASEMAP_PALETTE.labelMajor);
+  setPaint('roadname_pri', 'text-halo-color', BASEMAP_PALETTE.labelHalo);
+  setPaint('roadname_pri', 'text-halo-width', 1.6);
+  setLayout('roadname_pri', 'text-size', ['interpolate', ['linear'], ['zoom'], 13, 10, 14.5, 11, 16, 12, 17, 12.5]);
+
+  setZoomRange('roadname_sec', 13);
+  setPaint('roadname_sec', 'text-color', BASEMAP_PALETTE.labelSecondary);
+  setPaint('roadname_sec', 'text-halo-color', BASEMAP_PALETTE.labelHalo);
+  setPaint('roadname_sec', 'text-halo-width', 1.5);
+  setLayout('roadname_sec', 'text-size', ['interpolate', ['linear'], ['zoom'], 13, 9.5, 14.5, 10.5, 16, 11.5, 17, 12.5]);
+  setLayout('roadname_sec', 'symbol-spacing', 220);
+
+  setZoomRange('roadname_minor', 14);
+  setPaint('roadname_minor', 'text-color', BASEMAP_PALETTE.labelMinor);
+  setPaint('roadname_minor', 'text-halo-color', BASEMAP_PALETTE.labelHalo);
+  setPaint('roadname_minor', 'text-halo-width', 1.5);
+  setLayout('roadname_minor', 'text-size', ['interpolate', ['linear'], ['zoom'], 14, 9.5, 15.5, 10.5, 17, 12]);
+  setLayout('roadname_minor', 'symbol-spacing', 220);
+}

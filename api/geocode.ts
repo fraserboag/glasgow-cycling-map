@@ -35,7 +35,7 @@ const EMPTY_CACHE_HEADERS = {
   'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
 };
 
-const USER_AGENT = 'GlasgowCyclingMap/1.0 (+https://glasgow-cycling-map.vercel.app)';
+const USER_AGENT = 'GlasgowCyclingMap/1.0 (+https://glasgowcyclingmap.boag.online)';
 
 async function searchPhoton(query: string): Promise<GeocodeResult[]> {
   const params = new URLSearchParams({
