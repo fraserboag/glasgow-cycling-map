@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ALL_GCC_ROUTE_TIERS, LAYER_BY_ID } from '../layers';
 import {
+  CARTO_VOYAGER_SEMIBOLD_FONT_STACK,
   LINE_LAYER_ORDER,
   POINT_LAYER_ORDER,
   buildGccTierFilter,
@@ -9,6 +10,7 @@ import {
   findFirstBasemapLabelLayerId,
   getFeatureColor,
   getPointMarkerImageId,
+  resolveBasemapLabelFontStack,
 } from '../mapStyles';
 import { MARKER_ICON_GLYPHS, hasMarkerIcon } from '../markerIcons';
 import { PALETTE } from '../palette';
@@ -150,5 +152,77 @@ describe('point marker icons', () => {
         expect(markerSpec.layout?.['icon-allow-overlap']).toBe(true);
       }
     }
+  });
+
+  it('uses the Carto Voyager font stack for clustered count labels and supports custom font overrides', () => {
+    const defaultSpecs = buildPointLayerSpecs('bike-parking');
+    const countSpec = defaultSpecs.find((s) => s.id === 'layer-bike-parking-cluster-count');
+    expect(countSpec?.type).toBe('symbol');
+    if (countSpec?.type === 'symbol') {
+      expect(countSpec.layout?.['text-font']).toEqual(CARTO_VOYAGER_SEMIBOLD_FONT_STACK);
+    }
+
+    const customFont = ['Custom Bold', 'Noto Sans Regular'];
+    const customSpecs = buildPointLayerSpecs('bike-parking', customFont);
+    const customCountSpec = customSpecs.find((s) => s.id === 'layer-bike-parking-cluster-count');
+    expect(customCountSpec?.type).toBe('symbol');
+    if (customCountSpec?.type === 'symbol') {
+      expect(customCountSpec.layout?.['text-font']).toEqual(customFont);
+    }
+  });
+});
+
+describe('resolveBasemapLabelFontStack', () => {
+  it('prefers a non-italic semibold/bold font stack from the loaded basemap style', () => {
+    const layers = [
+      {
+        type: 'symbol',
+        layout: {
+          'text-font': ['Montserrat Medium', 'Open Sans Regular', 'Noto Sans Regular'],
+        },
+      },
+      {
+        type: 'symbol',
+        layout: {
+          'text-font': ['Montserrat SemiBold Italic', 'Open Sans Italic', 'Noto Sans Regular'],
+        },
+      },
+      {
+        type: 'symbol',
+        layout: {
+          'text-font': ['Montserrat SemiBold', 'Open Sans Bold', 'Noto Sans Regular'],
+        },
+      },
+    ];
+    expect(resolveBasemapLabelFontStack(layers)).toEqual([
+      'Montserrat SemiBold',
+      'Open Sans Bold',
+      'Noto Sans Regular',
+    ]);
+  });
+
+  it('falls back to a non-italic stack when no semibold/bold stack exists', () => {
+    const layers = [
+      {
+        type: 'symbol',
+        layout: {
+          'text-font': ['Montserrat Regular Italic', 'Open Sans Italic'],
+        },
+      },
+      {
+        type: 'symbol',
+        layout: {
+          'text-font': ['Montserrat Medium', 'Open Sans Regular'],
+        },
+      },
+    ];
+    expect(resolveBasemapLabelFontStack(layers)).toEqual(['Montserrat Medium', 'Open Sans Regular']);
+  });
+
+  it('falls back to CARTO_VOYAGER_SEMIBOLD_FONT_STACK when style has no symbol font stacks', () => {
+    expect(resolveBasemapLabelFontStack(undefined)).toEqual(CARTO_VOYAGER_SEMIBOLD_FONT_STACK);
+    expect(resolveBasemapLabelFontStack([{ type: 'background' }])).toEqual(
+      CARTO_VOYAGER_SEMIBOLD_FONT_STACK,
+    );
   });
 });

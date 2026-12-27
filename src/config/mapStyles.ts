@@ -369,7 +369,58 @@ const UNCLUSTERED_POINT_ICON_SIZE: ExpressionSpecification = [
   0.94,
 ];
 
-export function buildPointLayerSpecs(layerId: LayerId): LayerSpecification[] {
+/**
+ * Default semibold/bold font stack hosted by Carto Voyager's glyph endpoint.
+ * Carto serves pre-rendered static PBF directories keyed by exact font-stack strings,
+ * so custom symbol layers must use a font stack present in the active basemap style.
+ */
+export const CARTO_VOYAGER_SEMIBOLD_FONT_STACK: string[] = [
+  'Montserrat SemiBold',
+  'Open Sans Bold',
+  'Noto Sans Regular',
+  'Noto Sans CJK JP Regular',
+];
+
+/**
+ * Resolves a valid `text-font` stack from the loaded basemap style so custom symbol
+ * layers never request missing glyph PBF ranges if the basemap updates its font stacks.
+ * Prefers a non-italic semibold/bold stack, then any non-italic stack, then the first
+ * stack present, falling back to `CARTO_VOYAGER_SEMIBOLD_FONT_STACK`.
+ */
+export function resolveBasemapLabelFontStack(
+  layers: ReadonlyArray<{ type: string; layout?: Record<string, unknown> }> | undefined,
+): string[] {
+  if (!layers) return [...CARTO_VOYAGER_SEMIBOLD_FONT_STACK];
+
+  const stacks: string[][] = [];
+  for (const layer of layers) {
+    if (layer.type !== 'symbol') continue;
+    const raw = layer.layout?.['text-font'];
+    if (
+      Array.isArray(raw) &&
+      raw.length > 0 &&
+      raw.every((entry): entry is string => typeof entry === 'string')
+    ) {
+      stacks.push(raw);
+    }
+  }
+
+  const isItalic = (stack: string[]) => stack.some((font) => /italic/i.test(font));
+  const isBoldOrSemibold = (stack: string[]) =>
+    stack.some((font) => /(semibold|bold)/i.test(font));
+
+  const preferred =
+    stacks.find((stack) => !isItalic(stack) && isBoldOrSemibold(stack)) ??
+    stacks.find((stack) => !isItalic(stack)) ??
+    stacks[0];
+
+  return preferred ? [...preferred] : [...CARTO_VOYAGER_SEMIBOLD_FONT_STACK];
+}
+
+export function buildPointLayerSpecs(
+  layerId: LayerId,
+  textFont: string[] = CARTO_VOYAGER_SEMIBOLD_FONT_STACK,
+): LayerSpecification[] {
   const config = LAYER_BY_ID[layerId];
   const source = getSourceId(layerId);
   const visibility = config.defaultVisible ? 'visible' : 'none';
@@ -398,7 +449,7 @@ export function buildPointLayerSpecs(layerId: LayerId): LayerSpecification[] {
         filter: ['has', 'point_count'],
         layout: {
           'text-field': ['get', 'point_count_abbreviated'],
-          'text-font': ['Open Sans Semibold', 'Arial Unicode MS Regular'],
+          'text-font': textFont,
           'text-size': 11,
           'text-allow-overlap': true,
           'text-ignore-placement': true,

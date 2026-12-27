@@ -28,6 +28,7 @@ import {
   getInteractiveMapLayerIds,
   getSourceId,
   registerPointMarkerImages,
+  resolveBasemapLabelFontStack,
 } from '../config/mapStyles';
 import { createMarkerIconSvgElement, hasMarkerIcon } from '../config/markerIcons';
 import { PALETTE } from '../config/palette';
@@ -176,7 +177,9 @@ export function CyclingMap({
       }
 
       // 2. Add line layers (all casings → all lines → all hit targets) beneath basemap labels
-      const labelBeforeId = findFirstBasemapLabelLayerId(map.getStyle()?.layers);
+      const styleLayers = map.getStyle()?.layers;
+      const labelBeforeId = findFirstBasemapLabelLayerId(styleLayers);
+      const labelFontStack = resolveBasemapLabelFontStack(styleLayers);
       for (const spec of buildOrderedLineLayerSpecs(LINE_LAYER_ORDER)) {
         map.addLayer(spec, labelBeforeId);
       }
@@ -184,7 +187,7 @@ export function CyclingMap({
       // 3. Register composite circular icon badges & add point/clustered layers (above lines)
       registerPointMarkerImages(map);
       for (const layerId of POINT_LAYER_ORDER) {
-        for (const spec of buildPointLayerSpecs(layerId)) {
+        for (const spec of buildPointLayerSpecs(layerId, labelFontStack)) {
           map.addLayer(spec);
         }
       }
@@ -213,7 +216,7 @@ export function CyclingMap({
         source: 'glasgow-landmarks',
         layout: {
           'text-field': ['get', 'name'],
-          'text-font': ['Open Sans Semibold', 'Arial Unicode MS Regular'],
+          'text-font': labelFontStack,
           'text-size': ['interpolate', ['linear'], ['zoom'], 11, 10.5, 15, 12.5],
           'text-offset': [0, 1.15],
           'text-anchor': 'top',
