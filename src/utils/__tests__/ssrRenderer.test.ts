@@ -23,6 +23,9 @@ describe('SSR page renderer', () => {
     expect(res.html).toContain('#15803D');
     expect(res.html).toContain('Sustrans');
     expect(res.html).toContain('Great British Toilet Map');
+    expect(res.html).toContain('Other maps');
+    expect(res.html).toContain('Glasgow Parking Map');
+    expect(res.html).toContain('https://glasgowparkingmap.boag.online');
   });
 
   it('renders /guides index linking to every configured guide', async () => {
