@@ -23,7 +23,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
 
       - name: Fetch latest cycling GeoJSON snapshots
         run: node scripts/update-snapshots.mjs
