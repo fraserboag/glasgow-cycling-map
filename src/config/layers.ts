@@ -50,7 +50,7 @@ export const LAYER_CATEGORIES: Array<{ id: LayerCategory; label: string }> = [
   { id: 'routes', label: 'Routes & Network' },
   { id: 'parking-storage', label: 'Parking & Storage' },
   { id: 'rail-subway', label: 'Rail & Subway' },
-  { id: 'support-leisure', label: 'Rider Support & Leisure' },
+  { id: 'support-leisure', label: 'Rider Support' },
   { id: 'misc', label: 'Misc' },
 ];
 
@@ -96,7 +96,7 @@ export const CYCLING_LAYERS: LayerConfig[] = [
     geometryType: 'line',
     color: PALETTE.ncnRoute,
     strokeColor: PALETTE.lineCasing,
-    defaultVisible: true,
+    defaultVisible: false,
     sourceLabel: 'Walk Wheel Cycle Trust (Sustrans)',
     licenseLabel: 'Sustrans Open Data',
   },
@@ -111,7 +111,7 @@ export const CYCLING_LAYERS: LayerConfig[] = [
     geometryType: 'line',
     color: PALETTE.cityWay,
     strokeColor: PALETTE.lineCasing,
-    defaultVisible: true,
+    defaultVisible: false,
     sourceLabel: 'OpenStreetMap',
     licenseLabel: '© OpenStreetMap contributors (ODbL)',
   },
@@ -227,7 +227,7 @@ export const CYCLING_LAYERS: LayerConfig[] = [
     licenseLabel: '© OpenStreetMap contributors (ODbL)',
   },
 
-  // 5. Rider Support & Leisure
+  // 5. Rider Support
   {
     id: 'repair-stations',
     name: 'Public Repair Stands & Pumps',

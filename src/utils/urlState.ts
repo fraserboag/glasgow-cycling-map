@@ -1,3 +1,4 @@
+import { parseNcnRouteFilterId, type NcnRouteFilterId } from '../config/routeFilters';
 import type { LayerId } from '../types/cycling';
 
 const FEATURE_ID_PREFIX_TO_LAYER: Array<[prefix: string, layerId: LayerId]> = [
@@ -96,14 +97,21 @@ export function parseInitialLandmarkId(search: string): string | null {
   return raw || null;
 }
 
+export function parseInitialNcnRoute(search: string): NcnRouteFilterId | null {
+  const params = new URLSearchParams(search);
+  const raw = params.get('route') ?? params.get('ncn');
+  return parseNcnRouteFilterId(raw);
+}
+
 export function readInitialMapParams(): {
   featureId: string | null;
   layers: LayerId[];
   viewport: InitialViewport | null;
   landmarkId: string | null;
+  ncnRoute: NcnRouteFilterId | null;
 } {
   if (typeof window === 'undefined') {
-    return { featureId: null, layers: [], viewport: null, landmarkId: null };
+    return { featureId: null, layers: [], viewport: null, landmarkId: null, ncnRoute: null };
   }
   const search = window.location.search;
   return {
@@ -111,6 +119,7 @@ export function readInitialMapParams(): {
     layers: parseInitialLayers(search),
     viewport: parseInitialViewport(search),
     landmarkId: parseInitialLandmarkId(search),
+    ncnRoute: parseInitialNcnRoute(search),
   };
 }
 

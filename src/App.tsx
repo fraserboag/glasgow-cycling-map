@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Layers } from 'lucide-react';
+import { Layers, X } from 'lucide-react';
 import { CyclingMap } from './components/CyclingMap';
 import { FeatureDetailPanel } from './components/FeatureDetailPanel';
 import { LayerSidebar } from './components/LayerSidebar';
 import { NearestCard } from './components/NearestCard';
+import { RouteLegendPill } from './components/RouteLegendPill';
 import { SearchBar } from './components/SearchBar';
 import { GLASGOW_LANDMARKS } from './config/landmarks';
 import {
@@ -11,6 +12,12 @@ import {
   SEGREGATED_GCC_ROUTE_TIERS,
   isMobileViewport,
 } from './config/layers';
+import { PALETTE } from './config/palette';
+import {
+  NCN_ROUTE_FILTERS,
+  filterNcnFeatureCollection,
+  type NcnRouteFilterId,
+} from './config/routeFilters';
 import { useCyclingLayers } from './hooks/useCyclingLayers';
 import type { GccRouteTier, GeocodeResult, LayerId } from './types/cycling';
 import {
@@ -22,6 +29,12 @@ import {
 import { inferLayerIdFromFeatureId, readInitialMapParams } from './utils/urlState';
 
 const DEFAULT_PAGE_TITLE = 'Glasgow Cycling Map | Cycle Routes, City Ways & Bike Parking';
+const NEAREST_FACILITY_LAYERS: readonly LayerId[] = [
+  'bike-parking',
+  'bike-hangars',
+  'repair-stations',
+  'bike-shops',
+];
 
 export default function App() {
   const initialParams = useMemo(() => readInitialMapParams(), []);
@@ -31,9 +44,19 @@ export default function App() {
       ? inferLayerIdFromFeatureId(initialParams.featureId)
       : null;
     if (initialParams.layers.length > 0) {
-      return inferred && !initialParams.layers.includes(inferred)
-        ? [...initialParams.layers, inferred]
-        : initialParams.layers;
+      const layers = [...initialParams.layers];
+      if (inferred && !layers.includes(inferred)) {
+        layers.push(inferred);
+      }
+      if (initialParams.ncnRoute && !layers.includes('sustrans-ncn')) {
+        layers.push('sustrans-ncn');
+      }
+      return layers;
+    }
+    if (initialParams.ncnRoute) {
+      return inferred && inferred !== 'sustrans-ncn'
+        ? ['sustrans-ncn', 'landmarks', inferred]
+        : ['sustrans-ncn', 'landmarks'];
     }
     if (inferred) {
       return ['gcc-cycle-routes', 'landmarks', inferred];
@@ -47,15 +70,23 @@ export default function App() {
     layerStates,
     toggleLayer,
     enableLayer,
+    ensureLayersLoaded,
   } = useCyclingLayers({ initialLayers });
 
   const [isSidebarOpen, setIsSidebarOpen] = useState(() => !isMobileViewport());
-  const [segregatedOnly, setSegregatedOnly] = useState(false);
+  const [activeNcnRouteFilter, setActiveNcnRouteFilter] = useState<NcnRouteFilterId | null>(
+    () => initialParams.ncnRoute,
+  );
   const [visibleGccTiers, setVisibleGccTiers] = useState<Set<GccRouteTier>>(
     () => new Set<GccRouteTier>(ALL_GCC_ROUTE_TIERS),
   );
   const prevGccTiersRef = useRef<Set<GccRouteTier>>(new Set<GccRouteTier>(ALL_GCC_ROUTE_TIERS));
+  const segregatedOnly =
+    visibleGccTiers.size > 0 &&
+    !visibleGccTiers.has('on-road') &&
+    !visibleGccTiers.has('quietway');
   const [selectedFeature, setSelectedFeature] = useState<SelectedFeature | null>(null);
+  const [overlappingFeatures, setOverlappingFeatures] = useState<SelectedFeature[]>([]);
   const [showNearestCard, setShowNearestCard] = useState(
     () => !initialParams.featureId && Boolean(initialParams.landmarkId),
   );
@@ -124,12 +155,14 @@ export default function App() {
     if (!selectedFeature) return;
     if (!visibleLayers.has(selectedFeature.layerId)) {
       setSelectedFeature(null);
+      setOverlappingFeatures([]);
       return;
     }
     if (selectedFeature.layerId === 'gcc-cycle-routes') {
       const tier = selectedFeature.properties.tier as GccRouteTier | undefined;
       if (tier && !visibleGccTiers.has(tier)) {
         setSelectedFeature(null);
+        setOverlappingFeatures([]);
       }
     }
   }, [selectedFeature, visibleLayers, visibleGccTiers]);
@@ -147,15 +180,48 @@ export default function App() {
     return counts;
   }, [layerData]);
 
+  const filteredLayerData = useMemo(() => {
+    if (!activeNcnRouteFilter) return layerData;
+    const ncnData = layerData['sustrans-ncn'];
+    if (!ncnData) return layerData;
+    return {
+      ...layerData,
+      'sustrans-ncn': filterNcnFeatureCollection(ncnData, activeNcnRouteFilter),
+    };
+  }, [layerData, activeNcnRouteFilter]);
+
+  const activeNcnRouteConfig = activeNcnRouteFilter
+    ? NCN_ROUTE_FILTERS[activeNcnRouteFilter]
+    : null;
+
+  const handleClearNcnRouteFilter = useCallback(() => {
+    setActiveNcnRouteFilter(null);
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('route') || url.searchParams.has('ncn')) {
+        url.searchParams.delete('route');
+        url.searchParams.delete('ncn');
+        const nextSearch = url.searchParams.toString();
+        window.history.replaceState(
+          null,
+          '',
+          `${url.pathname}${nextSearch ? `?${nextSearch}` : ''}${url.hash}`,
+        );
+      }
+    }
+  }, []);
+
   const handleToggleLayer = useCallback(
     (id: LayerId) => {
       if (id === 'gcc-cycle-routes' && !visibleLayers.has('gcc-cycle-routes')) {
         setVisibleGccTiers(new Set<GccRouteTier>(ALL_GCC_ROUTE_TIERS));
-        setSegregatedOnly(false);
+      }
+      if (id === 'sustrans-ncn' && !visibleLayers.has('sustrans-ncn') && activeNcnRouteFilter) {
+        handleClearNcnRouteFilter();
       }
       toggleLayer(id);
     },
-    [visibleLayers, toggleLayer],
+    [visibleLayers, toggleLayer, activeNcnRouteFilter, handleClearNcnRouteFilter],
   );
 
   const handleToggleGccTier = useCallback(
@@ -178,8 +244,8 @@ export default function App() {
       if (!visibleLayers.has('gcc-cycle-routes')) {
         enableLayer('gcc-cycle-routes');
       }
-      if (next.has(tier) && (tier === 'on-road' || tier === 'quietway')) {
-        setSegregatedOnly(false);
+      if (next.has('on-road') || next.has('quietway')) {
+        prevGccTiersRef.current = new Set(next);
       }
       setVisibleGccTiers(next);
     },
@@ -188,16 +254,16 @@ export default function App() {
 
   const handleToggleSegregatedOnly = useCallback(() => {
     if (!segregatedOnly) {
-      prevGccTiersRef.current = new Set(visibleGccTiers);
+      if (visibleGccTiers.has('on-road') || visibleGccTiers.has('quietway')) {
+        prevGccTiersRef.current = new Set(visibleGccTiers);
+      }
       setVisibleGccTiers(new Set<GccRouteTier>(SEGREGATED_GCC_ROUTE_TIERS));
-      setSegregatedOnly(true);
     } else {
-      const restored =
-        prevGccTiersRef.current.size > 0
-          ? new Set(prevGccTiersRef.current)
-          : new Set<GccRouteTier>(ALL_GCC_ROUTE_TIERS);
-      setVisibleGccTiers(restored);
-      setSegregatedOnly(false);
+      const prev = prevGccTiersRef.current;
+      const hasSecondary = prev.has('on-road') || prev.has('quietway');
+      setVisibleGccTiers(
+        hasSecondary ? new Set(prev) : new Set<GccRouteTier>(ALL_GCC_ROUTE_TIERS),
+      );
     }
   }, [segregatedOnly, visibleGccTiers]);
 
@@ -210,9 +276,30 @@ export default function App() {
         : DEFAULT_PAGE_TITLE;
   }, [selectedFeature]);
 
+  const handleMapSelectFeature = useCallback(
+    (feature: SelectedFeature | null, overlapping: SelectedFeature[] = []) => {
+      setSelectedFeature(feature);
+      setOverlappingFeatures(overlapping);
+    },
+    [],
+  );
+
+  const handleSelectLandmark = useCallback(
+    (landmark: { name: string; lng: number; lat: number }) => {
+      setLocateError(null);
+      setSelectedFeature(null);
+      setOverlappingFeatures([]);
+      setSearchLocation({ lng: landmark.lng, lat: landmark.lat, label: landmark.name });
+      setFlyToTarget({ lng: landmark.lng, lat: landmark.lat, zoom: 15 });
+      setShowNearestCard(true);
+    },
+    [],
+  );
+
   const handleSelectLocation = useCallback((result: GeocodeResult) => {
     setLocateError(null);
     setSelectedFeature(null);
+    setOverlappingFeatures([]);
     setSearchLocation({ lng: result.lng, lat: result.lat, label: result.shortName });
     setFlyToTarget({ lng: result.lng, lat: result.lat, zoom: 15 });
     setShowNearestCard(true);
@@ -267,6 +354,12 @@ export default function App() {
     return null;
   }, [searchLocation, userLocation]);
 
+  // Background-load facility snapshots when NearestCard is active so it works on default settings
+  useEffect(() => {
+    if (!showNearestCard || !nearestOrigin) return;
+    ensureLayersLoaded(NEAREST_FACILITY_LAYERS);
+  }, [showNearestCard, nearestOrigin, ensureLayersLoaded]);
+
   const nearestItems = useMemo(() => {
     if (!showNearestCard || !nearestOrigin) return [];
     const items: Array<{
@@ -304,6 +397,7 @@ export default function App() {
   const handleSelectNearest = useCallback(
     (result: NearestResult) => {
       enableLayer(result.layerId);
+      setOverlappingFeatures([]);
       setSelectedFeature({
         id: result.id,
         layerId: result.layerId,
@@ -347,7 +441,7 @@ export default function App() {
               aria-expanded={isSidebarOpen}
               aria-hidden={isSidebarOpen}
               tabIndex={isSidebarOpen ? -1 : 0}
-              className="pointer-events-auto flex h-10 shrink-0 cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white/95 px-3 text-sm font-semibold text-slate-800 shadow-md transition hover:border-brand-border hover:bg-brand-soft hover:text-brand md:backdrop-blur"
+              className="pointer-events-auto flex h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white/95 px-2.5 text-sm font-semibold text-slate-800 shadow-md transition hover:border-brand-border hover:bg-brand-soft hover:text-brand sm:gap-2 sm:px-3 md:backdrop-blur"
             >
               <Layers className="h-4 w-4 text-brand" />
               <span className="hidden sm:inline">Layers</span>
@@ -370,6 +464,35 @@ export default function App() {
                 isLocating={isLocating}
                 locateError={locateError}
               />
+
+              {activeNcnRouteConfig && visibleLayers.has('sustrans-ncn') && (
+                <div
+                  role="status"
+                  className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-slate-200/90 bg-white/95 py-1.5 pl-3 pr-1.5 text-xs shadow-md ring-1 ring-slate-900/5 md:backdrop-blur"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span
+                      className="h-2.5 w-2.5 shrink-0 rounded-full ring-2"
+                      style={{
+                        backgroundColor: PALETTE.ncnRoute,
+                        boxShadow: `0 0 0 2px ${PALETTE.ncnHalo}`,
+                      }}
+                      aria-hidden="true"
+                    />
+                    <span className="truncate font-semibold text-slate-800">
+                      {activeNcnRouteConfig.label}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleClearNcnRouteFilter}
+                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-700 transition hover:bg-brand-soft hover:text-brand"
+                  >
+                    <span>Show all NCN</span>
+                    <X className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -377,30 +500,52 @@ export default function App() {
         <CyclingMap
           visibleLayers={visibleLayers}
           visibleGccTiers={visibleGccTiers}
-          layerData={layerData}
+          layerData={filteredLayerData}
           segregatedOnly={segregatedOnly}
           selectedFeature={selectedFeature}
-          onSelectFeature={setSelectedFeature}
+          onSelectFeature={handleMapSelectFeature}
+          onSelectLandmark={handleSelectLandmark}
           flyToTarget={flyToTarget}
           searchMarker={searchLocation ? [searchLocation.lng, searchLocation.lat] : null}
           userLocation={userLocation}
           initialViewport={initialParams.viewport}
         />
 
-        {showNearestCard && nearestOrigin && (
-          <NearestCard
-            originLabel={nearestOrigin.label}
-            items={nearestItems}
+        {/* Bottom-left overlay stack: NearestCard above RouteLegendPill; slides right with desktop sidebar */}
+        <div
+          className={`pointer-events-none absolute bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-3 right-3 z-20 flex flex-col items-start gap-2.5 transition-[left] duration-200 ease-out sm:bottom-4 sm:left-4 sm:right-4 ${
+            isSidebarOpen ? 'md:left-88' : ''
+          } ${selectedFeature ? 'max-sm:hidden sm:right-104' : ''}`}
+        >
+          {showNearestCard && nearestOrigin && (
+            <NearestCard
+              originLabel={nearestOrigin.label}
+              items={nearestItems}
+              isSidebarOpen={isSidebarOpen}
+              hasSelectedFeature={Boolean(selectedFeature)}
+              onSelect={handleSelectNearest}
+              onClose={() => setShowNearestCard(false)}
+            />
+          )}
+
+          <RouteLegendPill
+            visibleLayers={visibleLayers}
+            visibleGccTiers={visibleGccTiers}
+            ncnRouteLabel={activeNcnRouteConfig?.shortLabel}
             isSidebarOpen={isSidebarOpen}
             hasSelectedFeature={Boolean(selectedFeature)}
-            onSelect={handleSelectNearest}
-            onClose={() => setShowNearestCard(false)}
+            onOpenLayers={() => setIsSidebarOpen(true)}
           />
-        )}
+        </div>
 
         <FeatureDetailPanel
           feature={selectedFeature}
-          onClose={() => setSelectedFeature(null)}
+          overlappingFeatures={overlappingFeatures}
+          onSelectFeature={setSelectedFeature}
+          onClose={() => {
+            setSelectedFeature(null);
+            setOverlappingFeatures([]);
+          }}
         />
       </main>
     </div>

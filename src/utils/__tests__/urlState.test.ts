@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   inferLayerIdFromFeatureId,
   parseInitialLayers,
+  parseInitialNcnRoute,
   parseInitialViewport,
   parseSharedFeatureId,
 } from '../urlState';
@@ -37,5 +38,14 @@ describe('urlState', () => {
   it('parses shared feature IDs', () => {
     expect(parseSharedFeatureId('?id=hangar-od-X012')).toBe('hangar-od-X012');
     expect(parseSharedFeatureId('?selected=rack-n99')).toBe('rack-n99');
+  });
+
+  it('parses NCN route and corridor filters', () => {
+    expect(parseInitialNcnRoute('?route=loch-lomond')).toBe('loch-lomond');
+    expect(parseInitialNcnRoute('?route=forth-and-clyde-canal')).toBe('forth-and-clyde-canal');
+    expect(parseInitialNcnRoute('?route=canal')).toBe('forth-and-clyde-canal');
+    expect(parseInitialNcnRoute('?ncn=7')).toBe('ncn-7');
+    expect(parseInitialNcnRoute('?route=NCN%20754')).toBe('ncn-754');
+    expect(parseInitialNcnRoute('?route=unknown-route')).toBeNull();
   });
 });

@@ -172,12 +172,30 @@ export function useCyclingLayers(options: UseCyclingLayersOptions = {}) {
     });
   }, []);
 
+  /**
+   * Loads one or more layers into `layerData` in the background without toggling
+   * them visible on the map (e.g. so NearestCard can compute distances on default settings).
+   */
+  const ensureLayersLoaded = useCallback(
+    (layerIds: readonly LayerId[]) => {
+      for (const id of layerIds) {
+        const config = LAYER_BY_ID[id];
+        if (!config || config.isLocalOnly) continue;
+        if (layerStates[id]?.status === 'idle') {
+          void loadStaticLayer(id);
+        }
+      }
+    },
+    [layerStates, loadStaticLayer],
+  );
+
   return {
     visibleLayers,
     layerData,
     layerStates,
     toggleLayer,
     enableLayer,
+    ensureLayersLoaded,
     setVisibleLayers,
   };
 }

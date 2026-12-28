@@ -38,9 +38,9 @@ export function NearestCard({
 
   return (
     <div
-      className={`absolute bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-3 right-3 z-20 transition-transform duration-200 ease-out sm:bottom-4 sm:left-4 sm:right-auto sm:w-84 sm:max-w-[calc(100%-2rem)] ${
-        isSidebarOpen ? 'md:translate-x-84' : 'translate-x-0'
-      } ${hasSelectedFeature && isSidebarOpen ? 'max-xl:hidden' : ''}`}
+      className={`pointer-events-auto w-full max-w-full sm:w-84 ${
+        hasSelectedFeature && isSidebarOpen ? 'max-xl:hidden' : ''
+      }`}
     >
       <section
         aria-label="Nearest cycling facilities"

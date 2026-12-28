@@ -94,8 +94,8 @@ export function SearchBar({
               setIsOpen(false);
             }
           }}
-          placeholder="Search street, postcode, or landmark…"
-          aria-label="Search Glasgow address or postcode"
+          placeholder="Search Glasgow…"
+          aria-label="Search Glasgow address, postcode, or landmark"
           className={`h-10 w-full rounded-xl border border-slate-200 bg-white/95 py-1.5 pl-9 ${
             query || isSearching ? 'pr-9' : 'pr-3'
           } text-base text-slate-900 shadow-md placeholder:text-slate-400 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20 md:backdrop-blur`}

@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { ALL_GCC_ROUTE_TIERS, LAYER_BY_ID } from '../layers';
+import { ALL_GCC_ROUTE_TIERS, CYCLING_LAYERS, LAYER_BY_ID } from '../layers';
 import {
   CARTO_VOYAGER_SEMIBOLD_FONT_STACK,
   LINE_LAYER_ORDER,
   POINT_LAYER_ORDER,
+  buildGccSubLayerFilter,
   buildGccTierFilter,
   buildOrderedLineLayerSpecs,
   buildPointLayerSpecs,
   findFirstBasemapLabelLayerId,
+  getAllSubLayerIds,
   getFeatureColor,
   getPointMarkerImageId,
   resolveBasemapLabelFontStack,
@@ -46,19 +48,81 @@ describe('buildGccTierFilter', () => {
   });
 });
 
-describe('buildOrderedLineLayerSpecs', () => {
-  it('places all casings before all coloured lines and all hit layers last', () => {
-    const specs = buildOrderedLineLayerSpecs(LINE_LAYER_ORDER);
-    const count = LINE_LAYER_ORDER.length;
-    expect(specs).toHaveLength(count * 3);
+describe('buildGccSubLayerFilter', () => {
+  it('splits primary and secondary GCC tiers cleanly across line sub-layers', () => {
+    const allTiers = new Set<GccRouteTier>(ALL_GCC_ROUTE_TIERS);
+    expect(buildGccSubLayerFilter('layer-gcc-cycle-routes-line', allTiers)).toEqual([
+      'in',
+      ['get', 'tier'],
+      ['literal', ['segregated', 'traffic-free']],
+    ]);
+    expect(buildGccSubLayerFilter('layer-gcc-cycle-routes-line-secondary', allTiers)).toEqual([
+      'in',
+      ['get', 'tier'],
+      ['literal', ['on-road', 'quietway']],
+    ]);
+    expect(buildGccSubLayerFilter('layer-gcc-cycle-routes-casing', allTiers)).toBeNull();
+  });
 
-    const casingIds = specs.slice(0, count).map((s) => s.id);
-    const lineIds = specs.slice(count, count * 2).map((s) => s.id);
-    const hitIds = specs.slice(count * 2).map((s) => s.id);
+  it('restricts secondary line sub-layer to empty when only safe-spine tiers are enabled', () => {
+    const safeOnly = new Set<GccRouteTier>(['segregated', 'traffic-free']);
+    expect(buildGccSubLayerFilter('layer-gcc-cycle-routes-line', safeOnly)).toEqual([
+      'in',
+      ['get', 'tier'],
+      ['literal', ['segregated', 'traffic-free']],
+    ]);
+    expect(buildGccSubLayerFilter('layer-gcc-cycle-routes-line-secondary', safeOnly)).toEqual([
+      'in',
+      ['get', 'tier'],
+      ['literal', []],
+    ]);
+  });
+});
+
+describe('default visible layers', () => {
+  it('starts with Official Cycle Routes and Reference Landmarks only', () => {
+    const defaults = CYCLING_LAYERS.filter((l) => l.defaultVisible).map((l) => l.id);
+    expect(defaults).toEqual(['gcc-cycle-routes', 'landmarks']);
+  });
+});
+
+describe('buildOrderedLineLayerSpecs', () => {
+  it('places all casings/halos, then lines (secondary before primary), then hits, then corridor labels', () => {
+    const specs = buildOrderedLineLayerSpecs(LINE_LAYER_ORDER);
+    const ids = specs.map((s) => s.id);
+
+    const casingIds = ids.filter((id) => id.endsWith('-casing'));
+    const lineIds = ids.filter((id) => id.includes('-line'));
+    const hitIds = ids.filter((id) => id.endsWith('-hit'));
+    const labelIds = ids.filter((id) => id.endsWith('-label'));
 
     expect(casingIds).toEqual(LINE_LAYER_ORDER.map((id) => `layer-${id}-casing`));
-    expect(lineIds).toEqual(LINE_LAYER_ORDER.map((id) => `layer-${id}-line`));
     expect(hitIds).toEqual(LINE_LAYER_ORDER.map((id) => `layer-${id}-hit`));
+    expect(labelIds).toEqual(['layer-city-ways-label', 'layer-sustrans-ncn-label']);
+    expect(ids).toEqual([...casingIds, ...lineIds, ...hitIds, ...labelIds]);
+
+    // GCC secondary (dashed on-road/mixed) renders below GCC primary (solid segregated/traffic-free)
+    expect(lineIds.indexOf('layer-gcc-cycle-routes-line-secondary')).toBeLessThan(
+      lineIds.indexOf('layer-gcc-cycle-routes-line'),
+    );
+    // Corridor overlays render beneath GCC Cycle Routes so they frame without obscuring segregation
+    expect(lineIds.indexOf('layer-sustrans-ncn-line')).toBeLessThan(
+      lineIds.indexOf('layer-gcc-cycle-routes-line-secondary'),
+    );
+    expect(lineIds.indexOf('layer-city-ways-line')).toBeLessThan(
+      lineIds.indexOf('layer-gcc-cycle-routes-line-secondary'),
+    );
+  });
+
+  it('includes all line, secondary, and label sub-layers in getAllSubLayerIds', () => {
+    expect(getAllSubLayerIds('gcc-cycle-routes')).toEqual([
+      'layer-gcc-cycle-routes-casing',
+      'layer-gcc-cycle-routes-line-secondary',
+      'layer-gcc-cycle-routes-line',
+      'layer-gcc-cycle-routes-hit',
+    ]);
+    expect(getAllSubLayerIds('sustrans-ncn')).toContain('layer-sustrans-ncn-label');
+    expect(getAllSubLayerIds('city-ways')).toContain('layer-city-ways-label');
   });
 });
 

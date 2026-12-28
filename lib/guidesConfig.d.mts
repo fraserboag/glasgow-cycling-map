@@ -1,3 +1,9 @@
+export interface GuideSection {
+  heading: string;
+  paragraphs: string[];
+  mapLink?: { label: string; href: string };
+}
+
 export interface GuideDefinition {
   slug: string;
   category: 'routes-network' | 'leisure-destinations';
@@ -19,22 +25,21 @@ export interface GuideDefinition {
     | 'bike-hangars'
     | 'rail-subway'
     | 'repair-stands'
+    | 'bike-shops'
     | 'mural-trail'
     | 'destination';
-  unitLabel: string;
+  unitLabel?: string;
+  hideTable?: boolean;
   destination?: {
     name: string;
     coordinates: [number, number];
     radiusMeters: number;
     maxResults?: number;
   };
-  tableTitle: string;
-  tableSubtitle: string;
-  sections: Array<{
-    heading: string;
-    paragraphs: string[];
-    mapLink?: { label: string; href: string };
-  }>;
+  tableTitle?: string;
+  tableSubtitle?: string;
+  introSections?: GuideSection[];
+  sections: GuideSection[];
   faqs: Array<{ question: string; answer: string }>;
   relatedSlugs?: string[];
 }

@@ -9,6 +9,7 @@ import {
 import { GLASGOW_LANDMARKS } from '../config/landmarks';
 import { CYCLING_LAYERS, GCC_ROUTE_TIERS, LAYER_CATEGORIES } from '../config/layers';
 import { hasMarkerIcon } from '../config/markerIcons';
+import { PALETTE } from '../config/palette';
 import type { GccRouteTier, LayerConfig, LayerId, LayerLoadState } from '../types/cycling';
 import { MarkerIcon } from './MarkerIcon';
 
@@ -35,10 +36,41 @@ function LegendSwatch({ layer }: { layer: LayerConfig }) {
     );
   }
   if (layer.geometryType === 'line') {
-    const isDashed = layer.id === 'gritted-cycleways' || layer.id === 'streets-20mph';
+    if (layer.id === 'gcc-cycle-routes') {
+      return (
+        <span
+          className="inline-flex h-1.5 w-5 shrink-0 overflow-hidden rounded-full"
+          aria-hidden="true"
+        >
+          <span className="h-full w-1/2" style={{ backgroundColor: PALETTE.cycleSegregated }} />
+          <span className="h-full w-1/2" style={{ backgroundColor: PALETTE.cycleTrafficFree }} />
+        </span>
+      );
+    }
+    if (layer.id === 'sustrans-ncn' || layer.id === 'city-ways') {
+      const haloColor = layer.id === 'sustrans-ncn' ? PALETTE.ncnHalo : PALETTE.cityWayHalo;
+      return (
+        <span
+          className="inline-flex h-3 w-5 shrink-0 items-center justify-center rounded-full"
+          style={{ backgroundColor: haloColor }}
+          aria-hidden="true"
+        >
+          <span
+            className="inline-block h-1 w-4 rounded-full"
+            style={{ backgroundColor: layer.color }}
+          />
+        </span>
+      );
+    }
+    const isDashed =
+      layer.id === 'gritted-cycleways' ||
+      layer.id === 'streets-20mph' ||
+      layer.id === 'core-paths';
     return isDashed ? (
       <span
-        className="inline-block h-0 w-5 shrink-0 border-t-[3px] border-dashed"
+        className={`inline-block h-0 w-5 shrink-0 border-dashed ${
+          layer.id === 'streets-20mph' ? 'border-t-2 opacity-80' : 'border-t-[2.5px]'
+        }`}
         style={{ borderColor: layer.color }}
         aria-hidden="true"
       />
@@ -196,7 +228,7 @@ export function LayerSidebar({
                   segregatedOnly ? 'text-brand/80' : 'text-slate-500'
                 }`}
               >
-                Hides on-road &amp; mixed sections from cycle routes on the map.
+                Hides on-road &amp; mixed sections on Official Cycle Routes &amp; NCN.
               </span>
             </button>
 
@@ -303,6 +335,12 @@ export function LayerSidebar({
                                   )}
                                 </div>
                               )}
+
+                              {layer.id === 'city-ways' && checked && segregatedOnly && (
+                                <p className="mt-1 text-[11px] leading-snug text-amber-700">
+                                  Not filtered - includes mixed &amp; quietway sections.
+                                </p>
+                              )}
                             </div>
                           </label>
 
@@ -328,13 +366,23 @@ export function LayerSidebar({
                                       onChange={() => onToggleGccTier(tier.id)}
                                       className="h-3.5 w-3.5 shrink-0 rounded border-slate-300 accent-brand focus:ring-brand"
                                     />
-                                    <span
-                                      className={`h-1.5 w-3 shrink-0 rounded-full transition-opacity ${
-                                        tierChecked ? 'opacity-100' : 'opacity-35'
-                                      }`}
-                                      style={{ backgroundColor: tier.color }}
-                                      aria-hidden="true"
-                                    />
+                                    {tier.id === 'on-road' || tier.id === 'quietway' ? (
+                                      <span
+                                        className={`inline-block h-0 w-3.5 shrink-0 border-t-2 border-dashed transition-opacity ${
+                                          tierChecked ? 'opacity-85' : 'opacity-30'
+                                        }`}
+                                        style={{ borderColor: tier.color }}
+                                        aria-hidden="true"
+                                      />
+                                    ) : (
+                                      <span
+                                        className={`h-1.5 w-3.5 shrink-0 rounded-full transition-opacity ${
+                                          tierChecked ? 'opacity-100' : 'opacity-35'
+                                        }`}
+                                        style={{ backgroundColor: tier.color }}
+                                        aria-hidden="true"
+                                      />
+                                    )}
                                     <span className="truncate font-medium">{tier.label}</span>
                                   </label>
                                 );

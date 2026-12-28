@@ -7,6 +7,8 @@ import { buildShareUrl } from '../utils/urlState';
 
 interface FeatureDetailPanelProps {
   feature: SelectedFeature | null;
+  overlappingFeatures?: SelectedFeature[];
+  onSelectFeature?: (feature: SelectedFeature) => void;
   onClose: () => void;
 }
 
@@ -152,7 +154,12 @@ function buildRows(feature: SelectedFeature): DetailRowItem[] {
   return rows;
 }
 
-export function FeatureDetailPanel({ feature, onClose }: FeatureDetailPanelProps) {
+export function FeatureDetailPanel({
+  feature,
+  overlappingFeatures = [],
+  onSelectFeature,
+  onClose,
+}: FeatureDetailPanelProps) {
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
 
@@ -210,6 +217,10 @@ export function FeatureDetailPanel({ feature, onClose }: FeatureDetailPanelProps
     }
   };
 
+  const otherOverlapping = overlappingFeatures.filter(
+    (other) => !(other.layerId === feature.layerId && other.id === feature.id),
+  );
+
   return (
     <div
       role="dialog"
@@ -246,6 +257,36 @@ export function FeatureDetailPanel({ feature, onClose }: FeatureDetailPanelProps
               <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
               <span className="min-w-0 break-words">{headerLocation}</span>
             </p>
+          )}
+
+          {otherOverlapping.length > 0 && onSelectFeature && (
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-medium text-slate-400">Also here:</span>
+              {otherOverlapping.map((other) => {
+                const otherColor = getFeatureColor(other);
+                const otherLayer = LAYER_BY_ID[other.layerId];
+                const otherLabel =
+                  str(other.properties.routeRef) ??
+                  str(other.properties.name) ??
+                  otherLayer?.shortName ??
+                  'Route';
+                return (
+                  <button
+                    key={`${other.layerId}:${other.id}`}
+                    type="button"
+                    onClick={() => onSelectFeature(other)}
+                    className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700 transition hover:border-slate-300 hover:bg-slate-100"
+                  >
+                    <span
+                      className="h-2 w-2 shrink-0 rounded-full"
+                      style={{ backgroundColor: otherColor }}
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">{otherLabel}</span>
+                  </button>
+                );
+              })}
+            </div>
           )}
         </div>
 

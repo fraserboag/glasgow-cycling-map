@@ -10,15 +10,17 @@ export const PALETTE = {
   brandHover: '#166534',
 
   /** Cycleway infrastructure hierarchy (Lines) */
-  cycleSegregated: '#0D9488', // Deep Teal - protected / segregated City Ways & cycle tracks
+  cycleSegregated: '#0E7490', // Deep Petrol Teal - protected / segregated City Ways & cycle tracks
   cycleTrafficFree: '#16A34A', // Botanical Green - canals, parks, off-road shared paths
-  cycleOnRoad: '#2563EB', // Cobalt Blue - painted on-road lanes
-  cycleQuietway: '#D97706', // Warm Amber - mixed traffic / calmed neighbourhood streets
-  ncnRoute: '#DC2626', // Sustrans Crimson - National Cycle Network (NCN 7, 74, 75, 754, 756)
-  cityWay: '#7C3AED', // Soft Violet - Named Glasgow City Ways & Quietways
-  corePath: '#65A30D', // Moss Green - Glasgow Core Paths
-  grittedCycleway: '#0284C7', // Ice Sky Blue - Winter Gritted Cycleways
-  streets20mph: '#64748B', // Slate - 20mph Streets
+  cycleOnRoad: '#2563EB', // Cobalt Blue - painted on-road lanes (dashed, secondary weight)
+  cycleQuietway: '#D97706', // Warm Amber - mixed traffic / calmed neighbourhood streets (dashed, secondary weight)
+  ncnRoute: '#DC2626', // Sustrans Crimson - National Cycle Network overlay & shields
+  ncnHalo: '#FCA5A5', // Opaque soft crimson border - frames GCC routes without alpha-overlap blobs
+  cityWay: '#7C3AED', // Soft Violet - Named Glasgow City Ways overlay & labels
+  cityWayHalo: '#C4B5FD', // Opaque soft violet border - frames GCC routes without alpha-overlap blobs
+  corePath: '#A16207', // Warm Trail Ochre - Glasgow Core Paths (avoids green collision with Traffic-free)
+  grittedCycleway: '#0EA5E9', // Soft Ice Blue - Winter Gritted Cycleways attribute overlay
+  streets20mph: '#94A3B8', // Muted Cool Slate - 20mph Streets background attribute overlay
   lineCasing: '#FFFFFF',
 
   /** Parking & Storage (Points) */

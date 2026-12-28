@@ -19,7 +19,7 @@ import {
   POINT_LAYER_ORDER,
   SEGREGATED_ONLY_FILTER_NCN,
   applyCyclingFocusedBasemapStyle,
-  buildGccTierFilter,
+  buildGccSubLayerFilter,
   buildOrderedLineLayerSpecs,
   buildPointLayerSpecs,
   findFirstBasemapLabelLayerId,
@@ -59,7 +59,8 @@ interface CyclingMapProps {
   layerData: Partial<Record<LayerId, FeatureCollection>>;
   segregatedOnly: boolean;
   selectedFeature: SelectedFeature | null;
-  onSelectFeature: (feature: SelectedFeature | null) => void;
+  onSelectFeature: (feature: SelectedFeature | null, overlapping?: SelectedFeature[]) => void;
+  onSelectLandmark?: (landmark: { name: string; lng: number; lat: number }) => void;
   flyToTarget: { lng: number; lat: number; zoom?: number } | null;
   searchMarker: [number, number] | null;
   userLocation: { lng: number; lat: number } | null;
@@ -73,6 +74,7 @@ export function CyclingMap({
   segregatedOnly,
   selectedFeature,
   onSelectFeature,
+  onSelectLandmark,
   flyToTarget,
   searchMarker,
   userLocation,
@@ -87,6 +89,8 @@ export function CyclingMap({
   const selectedMarkerRef = useRef<maplibregl.Marker | null>(null);
   const onSelectFeatureRef = useRef(onSelectFeature);
   onSelectFeatureRef.current = onSelectFeature;
+  const onSelectLandmarkRef = useRef(onSelectLandmark);
+  onSelectLandmarkRef.current = onSelectLandmark;
 
   const [mapReady, setMapReady] = useState(false);
   const [webglError, setWebglError] = useState<string | null>(() =>
@@ -176,13 +180,47 @@ export function CyclingMap({
         }
       }
 
-      // 2. Add line layers (all casings → all lines → all hit targets) beneath basemap labels
+      // 2. Add line layers (casings/halos → lines → hit targets → corridor labels) beneath basemap labels
       const styleLayers = map.getStyle()?.layers;
       const labelBeforeId = findFirstBasemapLabelLayerId(styleLayers);
       const labelFontStack = resolveBasemapLabelFontStack(styleLayers);
-      for (const spec of buildOrderedLineLayerSpecs(LINE_LAYER_ORDER)) {
+      for (const spec of buildOrderedLineLayerSpecs(LINE_LAYER_ORDER, labelFontStack)) {
         map.addLayer(spec, labelBeforeId);
       }
+
+      // 2b. Dedicated highlight source & layers for the currently selected route segment
+      map.addSource('selected-route-highlight', {
+        type: 'geojson',
+        data: EMPTY_FC,
+      });
+      map.addLayer(
+        {
+          id: 'selected-route-highlight-casing',
+          type: 'line',
+          source: 'selected-route-highlight',
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': '#ffffff',
+            'line-width': ['interpolate', ['linear'], ['zoom'], 11, 7, 14, 11, 17, 15],
+            'line-opacity': 0.95,
+          },
+        },
+        labelBeforeId,
+      );
+      map.addLayer(
+        {
+          id: 'selected-route-highlight-line',
+          type: 'line',
+          source: 'selected-route-highlight',
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': PALETTE.brand,
+            'line-width': ['interpolate', ['linear'], ['zoom'], 11, 3.8, 14, 6.2, 17, 9.4],
+            'line-opacity': 1,
+          },
+        },
+        labelBeforeId,
+      );
 
       // 3. Register composite circular icon badges & add point/clustered layers (above lines)
       registerPointMarkerImages(map);
@@ -229,17 +267,23 @@ export function CyclingMap({
         },
       });
 
-      // 5. Build interactive layer lists (points prioritized over lines for tapping)
+      // 5. Build interactive layer lists (points prioritized over landmarks & lines for tapping)
       const clusterLayerIds = POINT_LAYER_ORDER.filter((id) => LAYER_BY_ID[id]?.clustered).map(
         (id) => `layer-${id}-clusters`,
       );
       const pointInteractiveIds = [...POINT_LAYER_ORDER]
         .reverse()
         .flatMap((id) => getInteractiveMapLayerIds(id));
+      const landmarkInteractiveIds = ['glasgow-landmarks-dots', 'glasgow-landmarks-labels'];
       const lineInteractiveIds = [...LINE_LAYER_ORDER]
         .reverse()
         .flatMap((id) => getInteractiveMapLayerIds(id));
-      const allInteractiveIds = [...clusterLayerIds, ...pointInteractiveIds, ...lineInteractiveIds];
+      const allInteractiveIds = [
+        ...clusterLayerIds,
+        ...pointInteractiveIds,
+        ...landmarkInteractiveIds,
+        ...lineInteractiveIds,
+      ];
 
       // Pointer cursor via per-layer events (avoids queryRenderedFeatures on every mousemove)
       for (const mapLayerId of allInteractiveIds) {
@@ -292,32 +336,77 @@ export function CyclingMap({
           return;
         }
 
-        // Next check points (higher tap priority than underlying lines)
+        // Next check points (higher tap priority than landmarks & underlying lines)
         const pointHits = map.queryRenderedFeatures(pointQueryGeometry, {
           layers: pointInteractiveIds,
         });
-        const lineHits =
-          pointHits.length === 0
-            ? map.queryRenderedFeatures(e.point, { layers: lineInteractiveIds })
-            : [];
-        const chosen = pointHits[0] ?? lineHits[0];
+        if (pointHits.length > 0) {
+          const chosen = pointHits[0];
+          const props = (chosen.properties ?? {}) as Record<string, unknown>;
+          const layerId = props.layerId as LayerId | undefined;
+          if (!layerId) return;
 
-        if (!chosen) {
-          onSelectFeatureRef.current(null);
+          const anchor = getGeometryAnchor(chosen.geometry) ?? [e.lngLat.lng, e.lngLat.lat];
+          onSelectFeatureRef.current(
+            {
+              id: String(props.id ?? chosen.id ?? ''),
+              layerId,
+              properties: props,
+              coordinates: anchor,
+            },
+            [],
+          );
           return;
         }
 
-        const props = (chosen.properties ?? {}) as Record<string, unknown>;
-        const layerId = props.layerId as LayerId | undefined;
-        if (!layerId) return;
-
-        const anchor = getGeometryAnchor(chosen.geometry) ?? [e.lngLat.lng, e.lngLat.lat];
-        onSelectFeatureRef.current({
-          id: String(props.id ?? chosen.id ?? ''),
-          layerId,
-          properties: props,
-          coordinates: anchor,
+        // Next check Reference Landmarks (tap to focus & show nearest cycling facilities)
+        const landmarkHits = map.queryRenderedFeatures(pointQueryGeometry, {
+          layers: landmarkInteractiveIds,
         });
+        if (landmarkHits.length > 0) {
+          const lm = landmarkHits[0];
+          const anchor = getGeometryAnchor(lm.geometry);
+          const name = typeof lm.properties?.name === 'string' ? lm.properties.name : '';
+          if (anchor && name) {
+            onSelectLandmarkRef.current?.({ name, lng: anchor[0], lat: anchor[1] });
+            return;
+          }
+        }
+
+        // Finally check line layers, deduplicating overlapping routes at the tap point
+        const lineHits = map.queryRenderedFeatures(e.point, { layers: lineInteractiveIds });
+        if (lineHits.length === 0) {
+          onSelectFeatureRef.current(null, []);
+          return;
+        }
+
+        const seen = new Set<string>();
+        const uniqueLines: SelectedFeature[] = [];
+        for (const hit of lineHits) {
+          const props = (hit.properties ?? {}) as Record<string, unknown>;
+          const layerId = props.layerId as LayerId | undefined;
+          if (!layerId) continue;
+          const id = String(props.id ?? hit.id ?? '');
+          const key = `${layerId}:${id}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+
+          const anchor = getGeometryAnchor(hit.geometry) ?? [e.lngLat.lng, e.lngLat.lat];
+          uniqueLines.push({
+            id,
+            layerId,
+            properties: props,
+            coordinates: anchor,
+          });
+          if (uniqueLines.length >= 5) break;
+        }
+
+        if (uniqueLines.length === 0) {
+          onSelectFeatureRef.current(null, []);
+          return;
+        }
+
+        onSelectFeatureRef.current(uniqueLines[0], uniqueLines.length > 1 ? uniqueLines : []);
       });
 
       setMapReady(true);
@@ -382,10 +471,9 @@ export function CyclingMap({
     const map = mapRef.current;
     if (!map || !mapReady) return;
 
-    const gccFilter = buildGccTierFilter(visibleGccTiers);
     for (const subId of getAllSubLayerIds('gcc-cycle-routes')) {
       if (map.getLayer(subId)) {
-        map.setFilter(subId, gccFilter);
+        map.setFilter(subId, buildGccSubLayerFilter(subId, visibleGccTiers));
       }
     }
     for (const subId of getAllSubLayerIds('sustrans-ncn')) {
@@ -395,7 +483,7 @@ export function CyclingMap({
     }
   }, [visibleGccTiers, segregatedOnly, mapReady]);
 
-  // Highlight selected feature with a crisp marker ring matching the feature's colour
+  // Highlight selected feature: full route line highlight for line layers + marker ring
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
@@ -403,9 +491,36 @@ export function CyclingMap({
     selectedMarkerRef.current?.remove();
     selectedMarkerRef.current = null;
 
-    if (!selectedFeature) return;
+    const highlightSource = map.getSource('selected-route-highlight') as
+      | maplibregl.GeoJSONSource
+      | undefined;
+
+    if (!selectedFeature) {
+      highlightSource?.setData(EMPTY_FC);
+      return;
+    }
 
     const color = getFeatureColor(selectedFeature);
+    const isLine = LAYER_BY_ID[selectedFeature.layerId]?.geometryType === 'line';
+
+    if (isLine) {
+      if (highlightSource) {
+        const fc = layerData[selectedFeature.layerId];
+        const match = fc?.features.find(
+          (f) => String(f.properties?.id ?? f.id) === selectedFeature.id,
+        );
+        highlightSource.setData(
+          match ? { type: 'FeatureCollection', features: [match] } : EMPTY_FC,
+        );
+        if (map.getLayer('selected-route-highlight-line')) {
+          map.setPaintProperty('selected-route-highlight-line', 'line-color', color);
+        }
+      }
+      return;
+    }
+
+    highlightSource?.setData(EMPTY_FC);
+
     const el = document.createElement('div');
     if (hasMarkerIcon(selectedFeature.layerId)) {
       el.className =
@@ -419,7 +534,7 @@ export function CyclingMap({
     selectedMarkerRef.current = new maplibregl.Marker({ element: el })
       .setLngLat(selectedFeature.coordinates)
       .addTo(map);
-  }, [selectedFeature, mapReady]);
+  }, [selectedFeature, layerData, mapReady]);
 
   // Fly to search / selected / located target
   useEffect(() => {

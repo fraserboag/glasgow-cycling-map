@@ -13,19 +13,23 @@ import type { SelectedFeature } from '../utils/geometry';
 
 /**
  * Render ordering from bottom → top on Carto Voyager:
- *  1. Low-priority line layers (20mph streets, core paths)
- *  2. Core cycle routes (GCC Official Cycle Routes, City Ways, Sustrans NCN)
- *  3. Winter gritted highlight overlay
- *  4. Clustered point layers (bike parking, bike hangars, public toilets)
- *  5. High-priority point pins (rail, subway, repair, bike shops, water, murals)
- *  6. Reference Glasgow landmarks
+ *  1. Low-priority background & path layers (20mph streets, core paths)
+ *  2. Named corridor overlays (City Ways, Sustrans NCN) — rendered as wide
+ *     translucent outer halos + route labels beneath GCC Cycle Routes so they
+ *     frame corridors without obscuring underlying segregation quality
+ *  3. Primary figure: GCC Official Cycle Routes (dashed on-road/mixed beneath
+ *     bold solid segregated/traffic-free safe spine)
+ *  4. Subtle winter gritted attribute overlay
+ *  5. Clustered point layers (bike parking, bike hangars, public toilets)
+ *  6. High-priority point pins (rail, subway, repair, bike shops, water, murals)
+ *  7. Reference Glasgow landmarks
  */
 export const LINE_LAYER_ORDER: LayerId[] = [
   'streets-20mph',
   'core-paths',
-  'gcc-cycle-routes',
   'city-ways',
   'sustrans-ncn',
+  'gcc-cycle-routes',
   'gritted-cycleways',
 ];
 
@@ -173,6 +177,9 @@ export const SEGREGATED_ONLY_FILTER_NCN: ExpressionSpecification = [
   'traffic-free',
 ];
 
+export const GCC_PRIMARY_TIERS: readonly GccRouteTier[] = ['segregated', 'traffic-free'];
+export const GCC_SECONDARY_TIERS: readonly GccRouteTier[] = ['on-road', 'quietway'];
+
 export function buildGccTierFilter(
   visibleTiers: ReadonlySet<GccRouteTier>,
 ): ExpressionSpecification | null {
@@ -180,6 +187,27 @@ export function buildGccTierFilter(
     return null;
   }
   return ['in', ['get', 'tier'], ['literal', Array.from(visibleTiers)]];
+}
+
+/**
+ * Returns the MapLibre filter expression for a specific `gcc-cycle-routes` sub-layer:
+ *  - `layer-gcc-cycle-routes-line` renders only active primary (segregated & traffic-free) tiers
+ *  - `layer-gcc-cycle-routes-line-secondary` renders only active secondary (on-road & mixed) tiers
+ *  - `casing` and `hit` render all active tiers
+ */
+export function buildGccSubLayerFilter(
+  subLayerId: string,
+  visibleTiers: ReadonlySet<GccRouteTier>,
+): ExpressionSpecification | null {
+  if (subLayerId === 'layer-gcc-cycle-routes-line') {
+    const active = GCC_PRIMARY_TIERS.filter((t) => visibleTiers.has(t));
+    return ['in', ['get', 'tier'], ['literal', active]];
+  }
+  if (subLayerId === 'layer-gcc-cycle-routes-line-secondary') {
+    const active = GCC_SECONDARY_TIERS.filter((t) => visibleTiers.has(t));
+    return ['in', ['get', 'tier'], ['literal', active]];
+  }
+  return buildGccTierFilter(visibleTiers);
 }
 
 export function getSourceId(layerId: LayerId): string {
@@ -204,6 +232,22 @@ export function getAllSubLayerIds(layerId: LayerId): string[] {
   }
   const config = LAYER_BY_ID[layerId];
   if (!config) return [];
+  if (layerId === 'gcc-cycle-routes') {
+    return [
+      'layer-gcc-cycle-routes-casing',
+      'layer-gcc-cycle-routes-line-secondary',
+      'layer-gcc-cycle-routes-line',
+      'layer-gcc-cycle-routes-hit',
+    ];
+  }
+  if (layerId === 'sustrans-ncn' || layerId === 'city-ways') {
+    return [
+      `layer-${layerId}-casing`,
+      `layer-${layerId}-line`,
+      `layer-${layerId}-hit`,
+      `layer-${layerId}-label`,
+    ];
+  }
   if (config.geometryType === 'line') {
     return [`layer-${layerId}-casing`, `layer-${layerId}-line`, `layer-${layerId}-hit`];
   }
@@ -217,50 +261,170 @@ export function getAllSubLayerIds(layerId: LayerId): string[] {
   return [`layer-${layerId}-points`];
 }
 
-export function buildLineLayerSpecs(layerId: LayerId): LayerSpecification[] {
+export function buildLineLayerSpecs(
+  layerId: LayerId,
+  textFont: string[] = CARTO_VOYAGER_SEMIBOLD_FONT_STACK,
+): LayerSpecification[] {
   const config = LAYER_BY_ID[layerId];
   const source = getSourceId(layerId);
   const visibility = config.defaultVisible ? 'visible' : 'none';
 
   const isGcc = layerId === 'gcc-cycle-routes';
   const isNcn = layerId === 'sustrans-ncn';
+  const isCityWay = layerId === 'city-ways';
+  const isCorridorOverlay = isNcn || isCityWay;
   const is20mph = layerId === 'streets-20mph';
   const isGritted = layerId === 'gritted-cycleways';
   const isCorePath = layerId === 'core-paths';
 
+  if (isGcc) {
+    const isPrimaryTier: ExpressionSpecification = [
+      'in',
+      ['get', 'tier'],
+      ['literal', ['segregated', 'traffic-free']],
+    ];
+
+    const gccCasingWidth: ExpressionSpecification = [
+      'interpolate',
+      ['linear'],
+      ['zoom'],
+      11,
+      ['case', isPrimaryTier, 3.4, 1.8],
+      12.5,
+      ['case', isPrimaryTier, 4.8, 2.6],
+      14,
+      ['case', isPrimaryTier, 6.8, 3.8],
+      17,
+      ['case', isPrimaryTier, 10.2, 6.0],
+    ];
+
+    const gccCasingOpacity: ExpressionSpecification = [
+      'interpolate',
+      ['linear'],
+      ['zoom'],
+      11,
+      ['case', isPrimaryTier, 0.72, 0.25],
+      13,
+      ['case', isPrimaryTier, 0.9, 0.45],
+      15,
+      ['case', isPrimaryTier, 0.95, 0.65],
+    ];
+
+    return [
+      {
+        id: 'layer-gcc-cycle-routes-casing',
+        type: 'line',
+        source,
+        layout: {
+          'line-cap': 'round',
+          'line-join': 'round',
+          visibility,
+        },
+        paint: {
+          'line-color': PALETTE.lineCasing,
+          'line-width': gccCasingWidth,
+          'line-opacity': gccCasingOpacity,
+        },
+      },
+      {
+        id: 'layer-gcc-cycle-routes-line-secondary',
+        type: 'line',
+        source,
+        filter: ['in', ['get', 'tier'], ['literal', [...GCC_SECONDARY_TIERS]]],
+        layout: {
+          'line-cap': 'round',
+          'line-join': 'round',
+          visibility,
+        },
+        paint: {
+          'line-color': GCC_TIER_COLOR_EXPRESSION,
+          'line-width': ['interpolate', ['linear'], ['zoom'], 11, 1.1, 12.5, 1.6, 14, 2.4, 17, 4.0],
+          'line-opacity': ['interpolate', ['linear'], ['zoom'], 11, 0.55, 13.5, 0.72, 15.5, 0.85],
+          'line-dasharray': [2.2, 1.8],
+        },
+      },
+      {
+        id: 'layer-gcc-cycle-routes-line',
+        type: 'line',
+        source,
+        filter: ['in', ['get', 'tier'], ['literal', [...GCC_PRIMARY_TIERS]]],
+        layout: {
+          'line-cap': 'round',
+          'line-join': 'round',
+          visibility,
+        },
+        paint: {
+          'line-color': GCC_TIER_COLOR_EXPRESSION,
+          'line-width': ['interpolate', ['linear'], ['zoom'], 11, 2.2, 12.5, 3.2, 14, 4.6, 17, 7.2],
+          'line-opacity': 0.96,
+        },
+      },
+      {
+        id: 'layer-gcc-cycle-routes-hit',
+        type: 'line',
+        source,
+        layout: {
+          'line-cap': 'round',
+          'line-join': 'round',
+          visibility,
+        },
+        paint: {
+          'line-color': '#000000',
+          'line-width': 16,
+          'line-opacity': 0,
+        },
+      },
+    ];
+  }
+
   const lineWidth: ExpressionSpecification = is20mph
-    ? ['interpolate', ['linear'], ['zoom'], 11, 1.0, 12.5, 1.5, 14, 2.2, 17, 3.8]
-    : isGcc || isNcn
-      ? ['interpolate', ['linear'], ['zoom'], 11, 1.6, 12.5, 2.4, 14, 3.6, 17, 6.0]
-      : ['interpolate', ['linear'], ['zoom'], 11, 1.3, 12.5, 2.0, 14, 3.0, 17, 5.0];
+    ? ['interpolate', ['linear'], ['zoom'], 11, 0.8, 12.5, 1.2, 14, 1.8, 17, 3.0]
+    : isGritted
+      ? ['interpolate', ['linear'], ['zoom'], 11, 1.1, 12.5, 1.7, 14, 2.5, 17, 4.2]
+      : isCorridorOverlay
+        ? ['interpolate', ['linear'], ['zoom'], 11, 1.5, 12.5, 2.2, 14, 3.2, 17, 5.0]
+        : ['interpolate', ['linear'], ['zoom'], 11, 1.2, 12.5, 1.8, 14, 2.6, 17, 4.4];
 
-  const casingWidth: ExpressionSpecification = is20mph
-    ? ['interpolate', ['linear'], ['zoom'], 11, 1.6, 12.5, 2.4, 14, 3.4, 17, 5.6]
-    : isGcc || isNcn
-      ? ['interpolate', ['linear'], ['zoom'], 11, 2.4, 12.5, 3.8, 14, 5.6, 17, 8.8]
-      : ['interpolate', ['linear'], ['zoom'], 11, 2.0, 12.5, 3.2, 14, 4.8, 17, 7.6];
+  // Corridor overlays (NCN & City Ways) use an opaque soft-tint outer border in their
+  // casing slot so they frame GCC Cycle Routes cleanly without obscuring segregation
+  // colours AND without translucent alpha-blending blobs at segment joints/crossings.
+  const casingColor = isNcn
+    ? PALETTE.ncnHalo
+    : isCityWay
+      ? PALETTE.cityWayHalo
+      : PALETTE.lineCasing;
 
-  const casingOpacity: ExpressionSpecification = is20mph
-    ? ['interpolate', ['linear'], ['zoom'], 11, 0.35, 13, 0.55]
-    : ['interpolate', ['linear'], ['zoom'], 11, 0.55, 13, 0.85, 15, 0.92];
+  const casingWidth: ExpressionSpecification = isCorridorOverlay
+    ? ['interpolate', ['linear'], ['zoom'], 11, 5.2, 12.5, 7.2, 14, 10.0, 17, 14.4]
+    : is20mph
+      ? ['interpolate', ['linear'], ['zoom'], 11, 1.2, 12.5, 1.8, 14, 2.6, 17, 4.2]
+      : isGritted
+        ? ['interpolate', ['linear'], ['zoom'], 11, 1.8, 12.5, 2.6, 14, 3.8, 17, 6.0]
+        : ['interpolate', ['linear'], ['zoom'], 11, 1.8, 12.5, 2.8, 14, 4.2, 17, 6.6];
 
-  const lineColor: string | ExpressionSpecification = isGcc
-    ? GCC_TIER_COLOR_EXPRESSION
-    : config.color;
+  const casingOpacity: number | ExpressionSpecification = isCorridorOverlay
+    ? 1
+    : is20mph
+      ? ['interpolate', ['linear'], ['zoom'], 11, 0.2, 13, 0.32]
+      : isGritted
+        ? ['interpolate', ['linear'], ['zoom'], 11, 0.35, 13, 0.5]
+        : ['interpolate', ['linear'], ['zoom'], 11, 0.45, 13, 0.72, 15, 0.85];
 
   const linePaint: Record<string, unknown> = {
-    'line-color': lineColor,
+    'line-color': config.color,
     'line-width': lineWidth,
-    'line-opacity': is20mph ? 0.65 : isCorePath ? 0.85 : 0.94,
+    'line-opacity': is20mph ? 0.48 : isGritted ? 0.78 : isCorePath ? 0.78 : 1,
   };
 
   if (isGritted) {
-    linePaint['line-dasharray'] = [2.5, 1.5];
+    linePaint['line-dasharray'] = [2.5, 2.0];
   } else if (is20mph) {
-    linePaint['line-dasharray'] = [1.5, 1.5];
+    linePaint['line-dasharray'] = [1.5, 2.0];
+  } else if (isCorePath) {
+    linePaint['line-dasharray'] = [3.0, 1.5];
   }
 
-  return [
+  const specs: LayerSpecification[] = [
     {
       id: `layer-${layerId}-casing`,
       type: 'line',
@@ -271,7 +435,7 @@ export function buildLineLayerSpecs(layerId: LayerId): LayerSpecification[] {
         visibility,
       },
       paint: {
-        'line-color': PALETTE.lineCasing,
+        'line-color': casingColor,
         'line-width': casingWidth,
         'line-opacity': casingOpacity,
       },
@@ -303,25 +467,68 @@ export function buildLineLayerSpecs(layerId: LayerId): LayerSpecification[] {
       },
     },
   ];
+
+  if (isCorridorOverlay) {
+    specs.push({
+      id: `layer-${layerId}-label`,
+      type: 'symbol',
+      source,
+      minzoom: isNcn ? 12 : 12.5,
+      layout: {
+        'symbol-placement': 'line',
+        'symbol-spacing': isNcn ? 320 : 380,
+        'text-field': isNcn ? ['coalesce', ['get', 'routeRef'], ['get', 'name']] : ['get', 'name'],
+        'text-font': textFont,
+        'text-size': ['interpolate', ['linear'], ['zoom'], 12, 10, 15, 11.5],
+        'text-max-angle': 30,
+        'text-padding': 4,
+        visibility,
+      },
+      paint: {
+        'text-color': config.color,
+        'text-halo-color': 'rgba(255, 255, 255, 0.96)',
+        'text-halo-width': 2.0,
+      },
+    });
+  }
+
+  return specs;
 }
 
 /**
  * Builds all line layer specs grouped by rendering pass:
- *   1. All white casings (bottom → top)
- *   2. All coloured route lines (bottom → top)
+ *   1. All casings & translucent corridor halos (bottom → top)
+ *   2. All coloured route lines (bottom → top, with secondary tiers before primary)
  *   3. All transparent tap hit-targets (bottom → top)
+ *   4. All corridor route labels (NCN shields & City Way names)
  *
- * Grouping casings below all lines prevents an upper route layer's white casing
+ * Grouping casings/halos below all lines prevents an upper route layer's white casing
  * from punching gaps over a lower route layer's coloured line where routes overlap.
  */
 export function buildOrderedLineLayerSpecs(
   layerOrder: readonly LayerId[] = LINE_LAYER_ORDER,
+  textFont: string[] = CARTO_VOYAGER_SEMIBOLD_FONT_STACK,
 ): LayerSpecification[] {
-  const perLayer = layerOrder.map((layerId) => buildLineLayerSpecs(layerId));
-  const casings = perLayer.map(([casing]) => casing);
-  const lines = perLayer.map(([, line]) => line);
-  const hits = perLayer.map(([, , hit]) => hit);
-  return [...casings, ...lines, ...hits];
+  const casings: LayerSpecification[] = [];
+  const lines: LayerSpecification[] = [];
+  const hits: LayerSpecification[] = [];
+  const labels: LayerSpecification[] = [];
+
+  for (const layerId of layerOrder) {
+    for (const spec of buildLineLayerSpecs(layerId, textFont)) {
+      if (spec.id.endsWith('-casing')) {
+        casings.push(spec);
+      } else if (spec.id.endsWith('-hit')) {
+        hits.push(spec);
+      } else if (spec.id.endsWith('-label')) {
+        labels.push(spec);
+      } else {
+        lines.push(spec);
+      }
+    }
+  }
+
+  return [...casings, ...lines, ...hits, ...labels];
 }
 
 /**
