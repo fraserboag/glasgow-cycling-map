@@ -158,6 +158,15 @@ describe('SSR page renderer', () => {
     expect(shopsRes.html).not.toContain('Repairî');
     expect(shopsRes.html).toContain('Willy Bain&#39;s Bicycle Repair');
     expect(shopsRes.html).toContain('Kirkintilloch, G66 1NG');
+
+    const muralRes = await renderGuidePage('glasgow-mural-trail-by-bike', TEST_SITE_URL);
+    expect(muralRes.status).toBe(200);
+    expect(muralRes.html).toContain('<th>Street</th>');
+    expect(muralRes.html).toContain('George Street');
+    expect(muralRes.html).toContain('High Street');
+    expect(muralRes.html).toContain('Mitchell Street');
+    expect(muralRes.html).toContain('Argyle Street');
+    expect(muralRes.html).not.toContain('Argyle Street 4');
   });
 
   it('renders the bike shops directory table and the Loch Lomond and canal leisure guides', async () => {
