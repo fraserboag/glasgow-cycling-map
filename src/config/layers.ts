@@ -8,13 +8,12 @@ import type {
 import { PALETTE } from './palette';
 
 /**
- * Default Glasgow cycling viewport - slightly wider than city-centre parking so
- * cross-city corridors (West End, South City Way, Clyde, Forth & Clyde Canal) are visible.
+ * Default Glasgow cycling viewport, matching Glasgow Parking Map on desktop and mobile.
  */
-export const GLASGOW_CENTER: [number, number] = [-4.2588, 55.8627];
-export const GLASGOW_DEFAULT_ZOOM = 13.2;
-export const GLASGOW_MOBILE_CENTER: [number, number] = [-4.2551, 55.863];
-export const GLASGOW_MOBILE_DEFAULT_ZOOM = 12.5;
+export const GLASGOW_CENTER: [number, number] = [-4.25879, 55.8627];
+export const GLASGOW_DEFAULT_ZOOM = 14.1;
+export const GLASGOW_MOBILE_CENTER: [number, number] = [-4.25505, 55.86295];
+export const GLASGOW_MOBILE_DEFAULT_ZOOM = 13.3;
 export const GLASGOW_MIN_ZOOM = 10.5;
 export const GLASGOW_MOBILE_MIN_ZOOM = 10;
 export const GLASGOW_MAX_ZOOM = 18;

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  GLASGOW_CENTER,
+  GLASGOW_DEFAULT_ZOOM,
+  GLASGOW_MOBILE_CENTER,
+  GLASGOW_MOBILE_DEFAULT_ZOOM,
+  getDefaultViewport,
+} from '../../config/layers';
+import {
   inferLayerIdFromFeatureId,
   parseInitialLayers,
   parseInitialNcnRoute,
@@ -47,5 +54,20 @@ describe('urlState', () => {
     expect(parseInitialNcnRoute('?ncn=7')).toBe('ncn-7');
     expect(parseInitialNcnRoute('?route=NCN%20754')).toBe('ncn-754');
     expect(parseInitialNcnRoute('?route=unknown-route')).toBeNull();
+  });
+
+  it('returns desktop and mobile starting viewports matching Glasgow Parking Map', () => {
+    expect(getDefaultViewport(false)).toEqual({
+      center: GLASGOW_CENTER,
+      zoom: GLASGOW_DEFAULT_ZOOM,
+    });
+    expect(getDefaultViewport(true)).toEqual({
+      center: GLASGOW_MOBILE_CENTER,
+      zoom: GLASGOW_MOBILE_DEFAULT_ZOOM,
+    });
+    expect(GLASGOW_CENTER).toEqual([-4.25879, 55.8627]);
+    expect(GLASGOW_DEFAULT_ZOOM).toBe(14.1);
+    expect(GLASGOW_MOBILE_CENTER).toEqual([-4.25505, 55.86295]);
+    expect(GLASGOW_MOBILE_DEFAULT_ZOOM).toBe(13.3);
   });
 });
