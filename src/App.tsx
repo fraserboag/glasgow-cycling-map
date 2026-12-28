@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Layers, X } from 'lucide-react';
-import { CyclingMap } from './components/CyclingMap';
+import { CyclingMap, type MapCameraTarget } from './components/CyclingMap';
 import { FeatureDetailPanel } from './components/FeatureDetailPanel';
 import { LayerSidebar } from './components/LayerSidebar';
 import { NearestCard } from './components/NearestCard';
@@ -23,6 +23,7 @@ import type { GccRouteTier, GeocodeResult, LayerId } from './types/cycling';
 import {
   findNearestInCollection,
   getGeometryAnchor,
+  getGeometryBounds,
   type NearestResult,
   type SelectedFeature,
 } from './utils/geometry';
@@ -105,11 +106,7 @@ export default function App() {
     return null;
   });
 
-  const [flyToTarget, setFlyToTarget] = useState<{
-    lng: number;
-    lat: number;
-    zoom?: number;
-  } | null>(() => {
+  const [flyToTarget, setFlyToTarget] = useState<MapCameraTarget | null>(() => {
     if (initialParams.landmarkId) {
       const lm = GLASGOW_LANDMARKS.find((l) => l.id === initialParams.landmarkId);
       if (lm) {
@@ -147,7 +144,13 @@ export default function App() {
       properties: (match.properties ?? {}) as Record<string, unknown>,
       coordinates: anchor,
     });
-    setFlyToTarget({ lng: anchor[0], lat: anchor[1], zoom: 16 });
+
+    const bounds = getGeometryBounds(match.geometry);
+    if (bounds) {
+      setFlyToTarget({ bounds, maxZoom: 16 });
+    } else {
+      setFlyToTarget({ lng: anchor[0], lat: anchor[1], zoom: 16 });
+    }
   }, [initialParams.featureId, layerData]);
 
   // Deselect active feature if its layer or route tier is toggled off
@@ -502,6 +505,7 @@ export default function App() {
           visibleGccTiers={visibleGccTiers}
           layerData={filteredLayerData}
           segregatedOnly={segregatedOnly}
+          isSidebarOpen={isSidebarOpen}
           selectedFeature={selectedFeature}
           onSelectFeature={handleMapSelectFeature}
           onSelectLandmark={handleSelectLandmark}

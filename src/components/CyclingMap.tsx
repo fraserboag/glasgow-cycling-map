@@ -33,7 +33,12 @@ import {
 import { createMarkerIconSvgElement, hasMarkerIcon } from '../config/markerIcons';
 import { PALETTE } from '../config/palette';
 import type { GccRouteTier, LayerId } from '../types/cycling';
-import { getGeometryAnchor, type SelectedFeature } from '../utils/geometry';
+import {
+  computeFitBoundsPadding,
+  getGeometryAnchor,
+  type LngLatBoundsTuple,
+  type SelectedFeature,
+} from '../utils/geometry';
 import { installExclusiveTouchZoomRotate } from '../utils/touchGestureLock';
 import type { InitialViewport } from '../utils/urlState';
 
@@ -53,15 +58,20 @@ function isWebGlSupported(): boolean {
   }
 }
 
+export type MapCameraTarget =
+  | { lng: number; lat: number; zoom?: number }
+  | { bounds: LngLatBoundsTuple; maxZoom?: number };
+
 interface CyclingMapProps {
   visibleLayers: Set<LayerId>;
   visibleGccTiers: Set<GccRouteTier>;
   layerData: Partial<Record<LayerId, FeatureCollection>>;
   segregatedOnly: boolean;
+  isSidebarOpen?: boolean;
   selectedFeature: SelectedFeature | null;
   onSelectFeature: (feature: SelectedFeature | null, overlapping?: SelectedFeature[]) => void;
   onSelectLandmark?: (landmark: { name: string; lng: number; lat: number }) => void;
-  flyToTarget: { lng: number; lat: number; zoom?: number } | null;
+  flyToTarget: MapCameraTarget | null;
   searchMarker: [number, number] | null;
   userLocation: { lng: number; lat: number } | null;
   initialViewport?: InitialViewport | null;
@@ -72,6 +82,7 @@ export function CyclingMap({
   visibleGccTiers,
   layerData,
   segregatedOnly,
+  isSidebarOpen = false,
   selectedFeature,
   onSelectFeature,
   onSelectLandmark,
@@ -536,10 +547,36 @@ export function CyclingMap({
       .addTo(map);
   }, [selectedFeature, layerData, mapReady]);
 
-  // Fly to search / selected / located target
+  const layoutStateRef = useRef({
+    isSidebarOpen,
+    hasSelectedFeature: Boolean(selectedFeature),
+  });
+  layoutStateRef.current = {
+    isSidebarOpen,
+    hasSelectedFeature: Boolean(selectedFeature),
+  };
+
+  // Fly to search / selected / located target, or fit full route bounds
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !flyToTarget) return;
+
+    if ('bounds' in flyToTarget) {
+      const container = map.getContainer();
+      const { isSidebarOpen: sidebarOpen, hasSelectedFeature } = layoutStateRef.current;
+      const padding = computeFitBoundsPadding(
+        container.clientWidth,
+        container.clientHeight,
+        sidebarOpen,
+        hasSelectedFeature,
+      );
+      map.fitBounds(flyToTarget.bounds, {
+        padding,
+        maxZoom: flyToTarget.maxZoom ?? 16,
+        essential: true,
+      });
+      return;
+    }
 
     map.flyTo({
       center: [flyToTarget.lng, flyToTarget.lat],

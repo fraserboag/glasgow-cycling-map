@@ -1,6 +1,15 @@
 import type { Feature, FeatureCollection, Geometry, Position } from 'geojson';
 import type { LayerId } from '../types/cycling';
 
+export type LngLatBoundsTuple = [[number, number], [number, number]];
+
+export interface FitBoundsPadding {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+}
+
 export interface SelectedFeature {
   id: string;
   layerId: LayerId;
@@ -63,6 +72,124 @@ export function getGeometryAnchor(geometry: Geometry | null | undefined): [numbe
     return [sumLng / ring.length, sumLat / ring.length];
   }
   return null;
+}
+
+function extendBoundsFromCoords(
+  coords: unknown,
+  state: { minLng: number; minLat: number; maxLng: number; maxLat: number },
+): void {
+  if (!Array.isArray(coords) || coords.length === 0) return;
+  if (typeof coords[0] === 'number' && typeof coords[1] === 'number') {
+    const lng = coords[0];
+    const lat = coords[1];
+    if (Number.isFinite(lng) && Number.isFinite(lat)) {
+      if (lng < state.minLng) state.minLng = lng;
+      if (lng > state.maxLng) state.maxLng = lng;
+      if (lat < state.minLat) state.minLat = lat;
+      if (lat > state.maxLat) state.maxLat = lat;
+    }
+    return;
+  }
+  for (const child of coords) {
+    extendBoundsFromCoords(child, state);
+  }
+}
+
+function extendBoundsFromGeometry(
+  geometry: Geometry,
+  state: { minLng: number; minLat: number; maxLng: number; maxLat: number },
+): void {
+  if (geometry.type === 'GeometryCollection') {
+    for (const child of geometry.geometries) {
+      extendBoundsFromGeometry(child, state);
+    }
+    return;
+  }
+  extendBoundsFromCoords(geometry.coordinates, state);
+}
+
+/**
+ * Computes [[minLng, minLat], [maxLng, maxLat]] for a GeoJSON geometry with
+ * non-zero spatial extent (LineString, MultiLineString, Polygon, etc.).
+ * Returns null for single points or degenerate geometries.
+ */
+export function getGeometryBounds(geometry: Geometry | null | undefined): LngLatBoundsTuple | null {
+  if (!geometry || geometry.type === 'Point') return null;
+  const state = {
+    minLng: Infinity,
+    minLat: Infinity,
+    maxLng: -Infinity,
+    maxLat: -Infinity,
+  };
+  extendBoundsFromGeometry(geometry, state);
+  if (
+    !Number.isFinite(state.minLng) ||
+    !Number.isFinite(state.minLat) ||
+    !Number.isFinite(state.maxLng) ||
+    !Number.isFinite(state.maxLat)
+  ) {
+    return null;
+  }
+  if (state.minLng === state.maxLng && state.minLat === state.maxLat) {
+    return null;
+  }
+  return [
+    [state.minLng, state.minLat],
+    [state.maxLng, state.maxLat],
+  ];
+}
+
+/**
+ * Computes responsive MapLibre fitBounds padding that keeps a framed route
+ * clear of the floating sidebar, search bar, legend pill, and detail panel.
+ */
+export function computeFitBoundsPadding(
+  containerWidth: number,
+  containerHeight: number,
+  isSidebarOpen: boolean,
+  hasSelectedFeature: boolean,
+): FitBoundsPadding {
+  const w = Math.max(0, containerWidth);
+  const h = Math.max(0, containerHeight);
+
+  let top: number;
+  let bottom: number;
+  let left: number;
+  let right: number;
+
+  if (w >= 768) {
+    top = 88;
+    bottom = 76;
+    left = isSidebarOpen ? 368 : 48;
+    right = hasSelectedFeature ? 424 : 48;
+
+    // On narrower desktop/tablet widths, keep at least 240px horizontal span for the route
+    if (left + right > w - 240) {
+      right = hasSelectedFeature ? Math.max(48, Math.min(right, w - left - 240)) : 48;
+    }
+  } else {
+    top = 80;
+    left = 28;
+    right = 28;
+    bottom = hasSelectedFeature ? Math.min(Math.round(h * 0.45), 320) : 64;
+  }
+
+  // Final safety clamp so padding never leaves less than 120px of usable viewport
+  const maxHorizontal = Math.max(0, w - 120);
+  if (left + right > maxHorizontal && left + right > 0) {
+    const scale = maxHorizontal / (left + right);
+    left = Math.floor(left * scale);
+    right = Math.floor(right * scale);
+  }
+
+  const maxVertical = Math.max(0, h - 120);
+  if (top + bottom > maxVertical && top + bottom > 0) {
+    const scale = maxVertical / (top + bottom);
+    top = Math.floor(top * scale);
+    bottom = Math.floor(bottom * scale);
+  }
+
+  return { top, bottom, left, right };
 }
 
 export function buildCyclingDirectionsUrl(lat: number, lng: number): string {

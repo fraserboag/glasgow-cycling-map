@@ -29,6 +29,104 @@ function formatLength(val: unknown): string | null {
   return n >= 1000 ? `${(n / 1000).toFixed(2)} km` : `${Math.round(n)} m`;
 }
 
+function formatGrittedName(val: unknown): string | null {
+  const s = str(val);
+  if (!s) return null;
+  const deduped = s
+    .split(/\r?\n/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .filter((part, idx, arr) => arr.indexOf(part) === idx)
+    .join(' ');
+  if (/^multihog$/i.test(deduped)) return 'Priority Gritted Cycleway';
+  return deduped || null;
+}
+
+function formatGrittedTreatment(val: unknown): string | null {
+  const s = str(val);
+  if (!s) return null;
+  if (/^seg\s*-\s*deicing$/i.test(s)) return 'Segregated cycleway de-icing';
+  if (/^ncn\s+treated$/i.test(s)) return 'National Cycle Network de-icing';
+  if (/^deicing\s+links$/i.test(s)) return 'Connecting link de-icing';
+  return s;
+}
+
+function formatGrittedCategory(val: unknown): string | null {
+  const s = str(val);
+  if (!s || /^none$/i.test(s)) return null;
+  if (/^segrtegated$/i.test(s)) return 'Segregated';
+  return s;
+}
+
+function formatOsmOpeningHours(val: unknown): string | null {
+  const s = str(val);
+  if (!s) return null;
+  if (/^24\/7$/i.test(s)) return '24/7';
+  const dayMap: Record<string, string> = {
+    Mo: 'Mon',
+    Tu: 'Tue',
+    We: 'Wed',
+    Th: 'Thu',
+    Fr: 'Fri',
+    Sa: 'Sat',
+    Su: 'Sun',
+  };
+  return s
+    .replace(/\b(Mo|Tu|We|Th|Fr|Sa|Su)\b/g, (m) => dayMap[m] ?? m)
+    .replace(/\boff\b/gi, 'closed')
+    .replace(/;/g, ',')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function formatHangarAddress(val: unknown): string | null {
+  const s = str(val);
+  if (!s) return null;
+  return s
+    .replace(/^Bike Hangar\s*-\s*/i, '')
+    .replace(/\bWelington\b/gi, 'Wellington')
+    .replace(/^Opp\s+/i, 'Opposite ')
+    .replace(/^Jct\s+/i, '')
+    .replace(/\s*\/\s*/g, ' / ')
+    .replace(/\.\s+(G\d{1,2}\s*\d[A-Z]{2})\b/gi, ', $1')
+    .replace(/([a-z0-9])(G\d{1,2}\s*\d[A-Z]{2})\b/g, '$1, $2')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function formatMuralDescription(val: unknown): string | null {
+  const s = str(val);
+  if (!s) return null;
+  return s
+    .replace(
+      /C A N [\u2019'] T B E L I E V E[\s\S]*?B R I C K WA L L ! [\u201D"]/i,
+      '"I can\'t believe I painted a wall to look like a brick wall just because I wanted a brick wall!"',
+    )
+    .replace(/(\d+)-\s+([a-z])/gi, '$1-$2')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function formatFeatureTitle(feature: SelectedFeature, fallback: string): string {
+  const p = feature.properties;
+  if (feature.layerId === 'gritted-cycleways') {
+    return formatGrittedName(p.name) ?? fallback;
+  }
+  if (feature.layerId === 'bike-shops') {
+    const s = str(p.name);
+    return s ? s.replace(/î+$/g, '').trim() : fallback;
+  }
+  if (feature.layerId === 'repair-stations') {
+    const s = str(p.name);
+    if (!s || /pound coin/i.test(s)) return 'Public Bike Repair Stand';
+    return s;
+  }
+  if (feature.layerId === 'bike-hangars' && feature.id.startsWith('hangar-od-')) {
+    return formatHangarAddress(p.address ?? p.name) ?? fallback;
+  }
+  return str(p.name) ?? fallback;
+}
+
 function buildRows(feature: SelectedFeature): DetailRowItem[] {
   const p = feature.properties;
   const rows: DetailRowItem[] = [];
@@ -70,8 +168,8 @@ function buildRows(feature: SelectedFeature): DetailRowItem[] {
       push('Length', formatLength(p.lengthMeters));
       break;
     case 'gritted-cycleways':
-      push('Treatment', str(p.treatment));
-      push('Category', str(p.routeClass));
+      push('Treatment', formatGrittedTreatment(p.treatment));
+      push('Category', formatGrittedCategory(p.routeClass));
       push('Placement', str(p.placement));
       push('Length', formatLength(p.lengthMeters));
       break;
@@ -122,13 +220,16 @@ function buildRows(feature: SelectedFeature): DetailRowItem[] {
       push('Pump', str(p.hasPump));
       push('Tools', str(p.hasTools));
       push('Workstand', str(p.hasStand));
-      push('Hours', str(p.openingHours));
-      push('Operator', str(p.operator));
+      push('Hours', formatOsmOpeningHours(p.openingHours));
+      push('Operator', str(p.operator)?.replace(/^scotrail$/i, 'ScotRail') ?? null);
+      if (/pound coin/i.test(String(p.name ?? ''))) {
+        push('Access', 'Returnable £1 coin required');
+      }
       break;
     case 'bike-shops':
       push('Repairs', str(p.offersRepair));
       push('Pump', str(p.hasPump));
-      push('Hours', str(p.openingHours));
+      push('Hours', formatOsmOpeningHours(p.openingHours));
       push('Phone', str(p.phone));
       break;
     case 'drinking-water':
@@ -145,7 +246,7 @@ function buildRows(feature: SelectedFeature): DetailRowItem[] {
       break;
     case 'mural-trail':
       push('Mural #', str(p.muralNumber));
-      push('About', str(p.description));
+      push('About', formatMuralDescription(p.description));
       break;
     default:
       break;
@@ -192,8 +293,10 @@ export function FeatureDetailPanel({
 
   const layer = LAYER_BY_ID[feature.layerId];
   const accentColor = getFeatureColor(feature);
-  const title = str(feature.properties.name) ?? layer?.name ?? 'Selected feature';
-  const headerLocation = str(feature.properties.address) ?? str(feature.properties.junction);
+  const title = formatFeatureTitle(feature, layer?.name ?? 'Selected feature');
+  const rawLocation = str(feature.properties.address) ?? str(feature.properties.junction);
+  const headerLocation =
+    feature.layerId === 'bike-hangars' ? formatHangarAddress(rawLocation) : rawLocation;
   const rows = buildRows(feature);
   const externalUrl = str(feature.properties.url) ?? str(feature.properties.website);
   const [lng, lat] = feature.coordinates;

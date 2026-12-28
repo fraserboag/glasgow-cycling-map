@@ -15,8 +15,8 @@ export const GLASGOW_CENTER: [number, number] = [-4.2588, 55.8627];
 export const GLASGOW_DEFAULT_ZOOM = 13.2;
 export const GLASGOW_MOBILE_CENTER: [number, number] = [-4.2551, 55.863];
 export const GLASGOW_MOBILE_DEFAULT_ZOOM = 12.5;
-export const GLASGOW_MIN_ZOOM = 11.5;
-export const GLASGOW_MOBILE_MIN_ZOOM = 11;
+export const GLASGOW_MIN_ZOOM = 10.5;
+export const GLASGOW_MOBILE_MIN_ZOOM = 10;
 export const GLASGOW_MAX_ZOOM = 18;
 export const MOBILE_VIEWPORT_MEDIA_QUERY = '(max-width: 767px)';
 

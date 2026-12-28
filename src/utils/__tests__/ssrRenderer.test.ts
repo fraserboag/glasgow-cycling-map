@@ -45,6 +45,7 @@ describe('SSR page renderer', () => {
       expect(res.html).toContain(`${TEST_SITE_URL}/guides/${guide.slug}`);
       expect(res.html).toMatch(/\/\?(id|layers)=/);
       expect(res.html).toContain('application/ld+json');
+      expect(res.html).not.toContain('\u2014');
     }
   });
 
@@ -74,6 +75,15 @@ describe('SSR page renderer', () => {
     expect(cityWaysRes.html).not.toContain('data-label="Operator"');
     expect(cityWaysRes.html).not.toContain('Ref:');
 
+    const mapLinks = [...cityWaysRes.html.matchAll(/href="(\/\?[^"]+)"/g)].map((m) =>
+      m[1].replace(/&amp;/g, '&'),
+    );
+    expect(mapLinks.length).toBeGreaterThan(2);
+    for (const href of mapLinks) {
+      const params = new URLSearchParams(href.slice(2));
+      expect(params.get('layers')).toBe('city-ways');
+    }
+
     for (const guide of GUIDES) {
       const res = await renderGuidePage(guide.slug, TEST_SITE_URL);
       const tStart = res.html.indexOf('<table>');
@@ -99,12 +109,69 @@ describe('SSR page renderer', () => {
     }
   });
 
+  it('renders the winter gritted guide with clear corridor names, intro first, and accurate map links', async () => {
+    const res = await renderGuidePage('winter-gritted-cycleways', TEST_SITE_URL);
+    expect(res.status).toBe(200);
+    // Intro section explains gritting before the table
+    const introIdx = res.html.indexOf('How cycleway gritting works in Glasgow');
+    const tableStartIdx = res.html.indexOf('<table>');
+    const tableEndIdx = res.html.indexOf('</table>');
+    expect(introIdx).toBeGreaterThan(-1);
+    expect(tableStartIdx).toBeGreaterThan(introIdx);
+
+    const tableHtml = res.html.slice(tableStartIdx, tableEndIdx);
+    // Should never list raw "Multihog" as a corridor name or raw GIS treatment codes
+    expect(tableHtml).not.toContain('<span class="item-name">Multihog</span>');
+    expect(tableHtml).not.toContain('Seg - Deicing');
+    expect(tableHtml).not.toContain('NCN Treated');
+    expect(tableHtml).not.toContain('Segrtegated');
+    expect(tableHtml).toContain('South City Way (Victoria Rd &amp; Pollokshaws Rd)');
+    expect(tableHtml).toContain('Other segregated cycleways (unnamed in council data)');
+    expect(tableHtml).toContain('View all on map →');
+    // Unnamed sections row should link to the city-wide gritted view, not a single segment ID
+    expect(tableHtml).not.toContain('id=gritted-5761');
+    expect(tableHtml).toContain('layers=gritted-cycleways,gcc-cycle-routes&amp;lat=55.8627&amp;lng=-4.2588&amp;z=12.5');
+  });
+
+  it('cleans up NCN links, repair stand names, hangar addresses, and bike shop data across guides', async () => {
+    const ncnRes = await renderGuidePage('national-cycle-network', TEST_SITE_URL);
+    expect(ncnRes.status).toBe(200);
+    expect(ncnRes.html).toContain('/?layers=sustrans-ncn&amp;route=ncn-7');
+    expect(ncnRes.html).toContain('/?layers=sustrans-ncn&amp;route=ncn-75');
+
+    const repairRes = await renderGuidePage('repair-stands-bike-shops', TEST_SITE_URL);
+    expect(repairRes.status).toBe(200);
+    expect(repairRes.html).not.toContain('<span class="item-name">returnable pound coin to open</span>');
+    expect(repairRes.html).not.toContain('<span class="item-name">Public Bike Repair Stand</span>');
+    expect(repairRes.html).toContain('Repair Stand (Near Glasgow Queen Street Station)');
+    expect(repairRes.html).toContain('Returnable £1 coin required');
+
+    const hangarsRes = await renderGuidePage('bike-hangars-shelters', TEST_SITE_URL);
+    expect(hangarsRes.status).toBe(200);
+    expect(hangarsRes.html).not.toContain('George StreetG1 1RX');
+    expect(hangarsRes.html).not.toContain('Welington Street');
+    expect(hangarsRes.html).toContain('Exchange House, George Street, G1 1RX');
+    expect(hangarsRes.html).toContain('Wellington Street, G2 6NL');
+
+    const shopsRes = await renderGuidePage('bike-shops-workshops', TEST_SITE_URL);
+    expect(shopsRes.status).toBe(200);
+    expect(shopsRes.html).not.toContain('Repairî');
+    expect(shopsRes.html).toContain('Willy Bain&#39;s Bicycle Repair');
+    expect(shopsRes.html).toContain('Kirkintilloch, G66 1NG');
+  });
+
   it('renders the bike shops directory table and the Loch Lomond and canal leisure guides', async () => {
     const shopsRes = await renderGuidePage('bike-shops-workshops', TEST_SITE_URL);
     expect(shopsRes.status).toBe(200);
     expect(shopsRes.html).toContain('<table>');
+    expect(shopsRes.html).toContain('<th>Area</th>');
+    expect(shopsRes.html).not.toContain('From George Sq');
+    expect(shopsRes.html).not.toContain('<th>Services</th>');
     expect(shopsRes.html).toContain('Billy Bilsland');
     expect(shopsRes.html).toContain('Bike for Good');
+    expect(shopsRes.html.indexOf('Alpine Bikes (Tiso)')).toBeLessThan(
+      shopsRes.html.indexOf('Billy Bilsland'),
+    );
 
     const lomondRes = await renderGuidePage('glasgow-to-loch-lomond-by-bike', TEST_SITE_URL);
     expect(lomondRes.status).toBe(200);

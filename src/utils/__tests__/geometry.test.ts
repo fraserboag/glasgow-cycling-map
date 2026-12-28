@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import type { FeatureCollection } from 'geojson';
 import {
   buildCyclingDirectionsUrl,
+  computeFitBoundsPadding,
   findNearestInCollection,
   formatDistance,
   getGeometryAnchor,
+  getGeometryBounds,
   haversineMeters,
 } from '../geometry';
 
@@ -66,5 +68,53 @@ describe('geometry utilities', () => {
     expect(nearest?.id).toBe('near');
     expect(nearest?.name).toBe('Near Station');
     expect(nearest?.distanceMeters).toBeLessThan(150);
+  });
+
+  it('computes bounding boxes for multi-coordinate routes and returns null for points', () => {
+    expect(getGeometryBounds({ type: 'Point', coordinates: [-4.25, 55.86] })).toBeNull();
+    expect(
+      getGeometryBounds({
+        type: 'LineString',
+        coordinates: [
+          [-4.25, 55.86],
+          [-4.25, 55.86],
+        ],
+      }),
+    ).toBeNull();
+    expect(
+      getGeometryBounds({
+        type: 'MultiLineString',
+        coordinates: [
+          [
+            [-4.3, 55.85],
+            [-4.26, 55.87],
+          ],
+          [
+            [-4.26, 55.87],
+            [-4.22, 55.86],
+          ],
+        ],
+      }),
+    ).toEqual([
+      [-4.3, 55.85],
+      [-4.22, 55.87],
+    ]);
+  });
+
+  it('computes responsive fitBounds padding that clears desktop overlays and clamps safely', () => {
+    const desktop = computeFitBoundsPadding(1440, 900, true, true);
+    expect(desktop.left).toBeGreaterThanOrEqual(336);
+    expect(desktop.right).toBeGreaterThanOrEqual(384);
+    expect(desktop.left + desktop.right).toBeLessThan(1440 - 240);
+
+    const mobile = computeFitBoundsPadding(390, 844, false, true);
+    expect(mobile.left).toBe(28);
+    expect(mobile.right).toBe(28);
+    expect(mobile.bottom).toBeGreaterThanOrEqual(240);
+    expect(mobile.top + mobile.bottom).toBeLessThan(844 - 120);
+
+    const tiny = computeFitBoundsPadding(200, 200, true, true);
+    expect(tiny.left + tiny.right).toBeLessThanOrEqual(80);
+    expect(tiny.top + tiny.bottom).toBeLessThanOrEqual(80);
   });
 });

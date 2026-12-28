@@ -34,6 +34,9 @@ Read `ARCHITECTURE.md` and `DATA_SOURCES.md` before making major architectural o
 5. **Security & Attribution.**
    - Keep CSP headers in `vercel.json` tight; update `connect-src` only when a verified browser-side endpoint is intentionally allowed.
    - Always credit data licences accurately (Open Government Licence v3.0 for GCC/GlasgowGIS, Sustrans Open Data, ODbL for OpenStreetMap, CC BY 4.0 for Great British Toilet Map).
+6. **Natural, human-written copy (no AI tells).**
+   - Never use em-dashes, en-dashes, or curly/smart quotes in any user-facing text, UI labels, or guide articles. Use commas, parentheses, plain ASCII hyphens (`-`), and straight quotes (`'` / `"`).
+   - Keep prose plain, direct, and natural; avoid AI-sounding clichés or filler (e.g. "delve", "vibrant", "seamlessly", "whether you're...", "worth noting", "comprehensive").
 
 ---
 

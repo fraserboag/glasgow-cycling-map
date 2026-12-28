@@ -3,7 +3,6 @@ import {
   AlertCircle,
   Info,
   Loader2,
-  ShieldCheck,
   X,
 } from 'lucide-react';
 import { GLASGOW_LANDMARKS } from '../config/landmarks';
@@ -192,43 +191,26 @@ export function LayerSidebar({
               type="button"
               onClick={onToggleSegregatedOnly}
               aria-pressed={segregatedOnly}
-              className={`flex w-full cursor-pointer flex-col gap-1.5 rounded-xl border-2 px-3 py-2.5 text-left transition ${
+              className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border-2 px-3 py-2.5 text-left transition ${
                 segregatedOnly
                   ? 'border-brand/40 bg-brand-soft text-brand shadow-sm'
                   : 'border-slate-200 bg-slate-50/90 text-slate-800 shadow-xs hover:border-slate-300 hover:bg-slate-100/80'
               }`}
             >
-              <span className="flex w-full items-center justify-between gap-2">
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <ShieldCheck
-                    aria-hidden="true"
-                    className={`h-4 w-4 shrink-0 transition ${
-                      segregatedOnly ? 'text-brand' : 'text-slate-600'
-                    }`}
-                  />
-                  <span className="text-xs font-bold leading-snug min-[390px]:text-[13px]">
-                    Segregated &amp; traffic-free only
-                  </span>
-                </span>
-                <span
-                  aria-hidden="true"
-                  className={`h-5 w-9 shrink-0 rounded-full p-0.5 transition ${
-                    segregatedOnly ? 'bg-brand' : 'bg-slate-300'
-                  }`}
-                >
-                  <span
-                    className={`block h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${
-                      segregatedOnly ? 'translate-x-4' : 'translate-x-0'
-                    }`}
-                  />
-                </span>
+              <span className="min-w-0 text-xs font-bold leading-snug min-[390px]:text-[13px]">
+                Only show segregated &amp; traffic-free routes
               </span>
               <span
-                className={`block text-xs leading-snug ${
-                  segregatedOnly ? 'text-brand/80' : 'text-slate-500'
+                aria-hidden="true"
+                className={`h-5 w-9 shrink-0 rounded-full p-0.5 transition ${
+                  segregatedOnly ? 'bg-brand' : 'bg-slate-300'
                 }`}
               >
-                Hides on-road &amp; mixed sections on Official Cycle Routes &amp; NCN.
+                <span
+                  className={`block h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${
+                    segregatedOnly ? 'translate-x-4' : 'translate-x-0'
+                  }`}
+                />
               </span>
             </button>
 
