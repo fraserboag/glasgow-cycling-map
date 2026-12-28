@@ -3,6 +3,7 @@ import {
   AlertCircle,
   Info,
   Loader2,
+  RefreshCw,
   X,
 } from 'lucide-react';
 import { GLASGOW_LANDMARKS } from '../config/landmarks';
@@ -20,7 +21,10 @@ interface LayerSidebarProps {
   gccTierCounts?: Partial<Record<GccRouteTier, number>>;
   layerStates: Record<LayerId, LayerLoadState>;
   segregatedOnly: boolean;
+  canResetLayers?: boolean;
   onToggleLayer: (id: LayerId) => void;
+  onRetryLayer?: (id: LayerId) => void;
+  onResetLayers?: () => void;
   onToggleGccTier: (tier: GccRouteTier) => void;
   onToggleSegregatedOnly: () => void;
 }
@@ -116,7 +120,10 @@ export function LayerSidebar({
   gccTierCounts,
   layerStates,
   segregatedOnly,
+  canResetLayers = false,
   onToggleLayer,
+  onRetryLayer,
+  onResetLayers,
   onToggleGccTier,
   onToggleSegregatedOnly,
 }: LayerSidebarProps) {
@@ -166,8 +173,24 @@ export function LayerSidebar({
               <h1 className="text-base font-bold leading-tight text-slate-900">
                 Glasgow Cycling Map
               </h1>
-              <p className="text-[13px] text-slate-500">
-                {activeCount} of {totalCount} layers active
+              <p className="flex items-center gap-1.5 text-[13px] text-slate-500">
+                <span>
+                  {activeCount} of {totalCount} layers active
+                </span>
+                {canResetLayers && onResetLayers && (
+                  <>
+                    <span aria-hidden="true" className="text-slate-300">
+                      ·
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onResetLayers}
+                      className="cursor-pointer font-semibold text-brand transition hover:text-brand-hover hover:underline"
+                    >
+                      Reset
+                    </button>
+                  </>
+                )}
               </p>
             </div>
           </div>
@@ -291,7 +314,6 @@ export function LayerSidebar({
 
                               {/* Per-layer status / count row */}
                               {(state?.status === 'loading' ||
-                                state?.status === 'error' ||
                                 (state?.status === 'ready' && (checked || layer.id === 'landmarks'))) && (
                                 <div className="mt-1 flex items-center justify-between gap-2 text-xs">
                                   {state?.status === 'loading' && (
@@ -308,13 +330,6 @@ export function LayerSidebar({
                                         : `${count.toLocaleString()} ${unitLabel(layer, count)}`}
                                     </span>
                                   )}
-
-                                  {state?.status === 'error' && (
-                                    <span className="inline-flex items-center gap-1 truncate text-red-600">
-                                      <AlertCircle className="h-3 w-3 shrink-0" />
-                                      {state.error || 'Unavailable'}
-                                    </span>
-                                  )}
                                 </div>
                               )}
 
@@ -325,6 +340,25 @@ export function LayerSidebar({
                               )}
                             </div>
                           </label>
+
+                          {state?.status === 'error' && (
+                            <div className="mt-1.5 flex items-center justify-between gap-2 pl-6.5 text-xs">
+                              <span className="inline-flex min-w-0 items-center gap-1 truncate text-red-600">
+                                <AlertCircle className="h-3 w-3 shrink-0" />
+                                <span className="truncate">{state.error || 'Unavailable'}</span>
+                              </span>
+                              {onRetryLayer && (
+                                <button
+                                  type="button"
+                                  onClick={() => onRetryLayer(layer.id)}
+                                  className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-red-700 transition hover:bg-red-100"
+                                >
+                                  <RefreshCw className="h-2.5 w-2.5" aria-hidden="true" />
+                                  Retry
+                                </button>
+                              )}
+                            </div>
+                          )}
 
                           {/* Interactive tier sub-toggles for Official Cycle Routes */}
                           {layer.id === 'gcc-cycle-routes' && checked && (

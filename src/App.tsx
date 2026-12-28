@@ -18,7 +18,7 @@ import {
   filterNcnFeatureCollection,
   type NcnRouteFilterId,
 } from './config/routeFilters';
-import { useCyclingLayers } from './hooks/useCyclingLayers';
+import { DEFAULT_VISIBLE_LAYERS, useCyclingLayers } from './hooks/useCyclingLayers';
 import type { GccRouteTier, GeocodeResult, LayerId } from './types/cycling';
 import {
   findNearestInCollection,
@@ -71,6 +71,8 @@ export default function App() {
     layerStates,
     toggleLayer,
     enableLayer,
+    retryLayer,
+    resetLayers,
     ensureLayersLoaded,
   } = useCyclingLayers({ initialLayers });
 
@@ -92,29 +94,41 @@ export default function App() {
     () => !initialParams.featureId && Boolean(initialParams.landmarkId),
   );
 
+  const initialLandmark = useMemo(
+    () =>
+      initialParams.landmarkId
+        ? GLASGOW_LANDMARKS.find((l) => l.id === initialParams.landmarkId) ?? null
+        : null,
+    [initialParams.landmarkId],
+  );
+
+  const resolvedInitialViewport = useMemo(() => {
+    if (initialParams.viewport) return initialParams.viewport;
+    if (initialLandmark) {
+      return {
+        lng: initialLandmark.coordinates[0],
+        lat: initialLandmark.coordinates[1],
+        zoom: 15,
+      };
+    }
+    return null;
+  }, [initialParams.viewport, initialLandmark]);
+
   const [searchLocation, setSearchLocation] = useState<{
     lng: number;
     lat: number;
     label: string;
-  } | null>(() => {
-    if (initialParams.landmarkId) {
-      const lm = GLASGOW_LANDMARKS.find((l) => l.id === initialParams.landmarkId);
-      if (lm) {
-        return { lng: lm.coordinates[0], lat: lm.coordinates[1], label: lm.name };
-      }
-    }
-    return null;
-  });
+  } | null>(() =>
+    initialLandmark
+      ? {
+          lng: initialLandmark.coordinates[0],
+          lat: initialLandmark.coordinates[1],
+          label: initialLandmark.name,
+        }
+      : null,
+  );
 
-  const [flyToTarget, setFlyToTarget] = useState<MapCameraTarget | null>(() => {
-    if (initialParams.landmarkId) {
-      const lm = GLASGOW_LANDMARKS.find((l) => l.id === initialParams.landmarkId);
-      if (lm) {
-        return { lng: lm.coordinates[0], lat: lm.coordinates[1], zoom: 15 };
-      }
-    }
-    return null;
-  });
+  const [flyToTarget, setFlyToTarget] = useState<MapCameraTarget | null>(null);
 
   const [userLocation, setUserLocation] = useState<{ lng: number; lat: number } | null>(null);
   const [isLocating, setIsLocating] = useState(false);
@@ -170,18 +184,18 @@ export default function App() {
     }
   }, [selectedFeature, visibleLayers, visibleGccTiers]);
 
+  const gccRoutesData = layerData['gcc-cycle-routes'];
   const gccTierCounts = useMemo(() => {
-    const fc = layerData['gcc-cycle-routes'];
-    if (!fc) return undefined;
+    if (!gccRoutesData) return undefined;
     const counts: Partial<Record<GccRouteTier, number>> = {};
-    for (const f of fc.features) {
+    for (const f of gccRoutesData.features) {
       const tier = f.properties?.tier as GccRouteTier | undefined;
       if (tier) {
         counts[tier] = (counts[tier] ?? 0) + 1;
       }
     }
     return counts;
-  }, [layerData]);
+  }, [gccRoutesData]);
 
   const filteredLayerData = useMemo(() => {
     if (!activeNcnRouteFilter) return layerData;
@@ -254,6 +268,22 @@ export default function App() {
     },
     [visibleGccTiers, visibleLayers, toggleLayer, enableLayer],
   );
+
+  const handleResetLayers = useCallback(() => {
+    resetLayers();
+    setVisibleGccTiers(new Set<GccRouteTier>(ALL_GCC_ROUTE_TIERS));
+    prevGccTiersRef.current = new Set<GccRouteTier>(ALL_GCC_ROUTE_TIERS);
+    if (activeNcnRouteFilter) {
+      handleClearNcnRouteFilter();
+    }
+  }, [resetLayers, activeNcnRouteFilter, handleClearNcnRouteFilter]);
+
+  const canResetLayers = useMemo(() => {
+    if (activeNcnRouteFilter !== null) return true;
+    if (visibleGccTiers.size !== ALL_GCC_ROUTE_TIERS.length) return true;
+    if (visibleLayers.size !== DEFAULT_VISIBLE_LAYERS.length) return true;
+    return DEFAULT_VISIBLE_LAYERS.some((id) => !visibleLayers.has(id));
+  }, [visibleLayers, visibleGccTiers, activeNcnRouteFilter]);
 
   const handleToggleSegregatedOnly = useCallback(() => {
     if (!segregatedOnly) {
@@ -363,6 +393,11 @@ export default function App() {
     ensureLayersLoaded(NEAREST_FACILITY_LAYERS);
   }, [showNearestCard, nearestOrigin, ensureLayersLoaded]);
 
+  const bikeParkingData = layerData['bike-parking'];
+  const bikeHangarsData = layerData['bike-hangars'];
+  const repairStationsData = layerData['repair-stations'];
+  const bikeShopsData = layerData['bike-shops'];
+
   const nearestItems = useMemo(() => {
     if (!showNearestCard || !nearestOrigin) return [];
     const items: Array<{
@@ -373,8 +408,8 @@ export default function App() {
     }> = [];
 
     const parking =
-      findNearestInCollection(nearestOrigin, 'bike-parking', layerData['bike-parking']) ??
-      findNearestInCollection(nearestOrigin, 'bike-hangars', layerData['bike-hangars']);
+      findNearestInCollection(nearestOrigin, 'bike-parking', bikeParkingData) ??
+      findNearestInCollection(nearestOrigin, 'bike-hangars', bikeHangarsData);
     if (parking) {
       items.push({
         key: 'parking',
@@ -387,15 +422,31 @@ export default function App() {
     const repair = findNearestInCollection(
       nearestOrigin,
       'repair-stations',
-      layerData['repair-stations'],
+      repairStationsData,
     );
     if (repair) items.push({ key: 'repair', label: 'Repair Stand', icon: 'repair', result: repair });
 
-    const shop = findNearestInCollection(nearestOrigin, 'bike-shops', layerData['bike-shops']);
+    const shop = findNearestInCollection(nearestOrigin, 'bike-shops', bikeShopsData);
     if (shop) items.push({ key: 'shop', label: 'Bike Shop', icon: 'shop', result: shop });
 
     return items;
-  }, [showNearestCard, nearestOrigin, layerData]);
+  }, [
+    showNearestCard,
+    nearestOrigin,
+    bikeParkingData,
+    bikeHangarsData,
+    repairStationsData,
+    bikeShopsData,
+  ]);
+
+  const isNearestLoading =
+    showNearestCard &&
+    Boolean(nearestOrigin) &&
+    nearestItems.length === 0 &&
+    NEAREST_FACILITY_LAYERS.some((id) => {
+      const status = layerStates[id]?.status;
+      return status === 'idle' || status === 'loading';
+    });
 
   const handleSelectNearest = useCallback(
     (result: NearestResult) => {
@@ -428,7 +479,10 @@ export default function App() {
         gccTierCounts={gccTierCounts}
         layerStates={layerStates}
         segregatedOnly={segregatedOnly}
+        canResetLayers={canResetLayers}
         onToggleLayer={handleToggleLayer}
+        onRetryLayer={retryLayer}
+        onResetLayers={handleResetLayers}
         onToggleGccTier={handleToggleGccTier}
         onToggleSegregatedOnly={handleToggleSegregatedOnly}
       />
@@ -512,7 +566,7 @@ export default function App() {
           flyToTarget={flyToTarget}
           searchMarker={searchLocation ? [searchLocation.lng, searchLocation.lat] : null}
           userLocation={userLocation}
-          initialViewport={initialParams.viewport}
+          initialViewport={resolvedInitialViewport}
         />
 
         {/* Bottom-left overlay stack: NearestCard above RouteLegendPill; slides right with desktop sidebar */}
@@ -525,6 +579,7 @@ export default function App() {
             <NearestCard
               originLabel={nearestOrigin.label}
               items={nearestItems}
+              isLoading={isNearestLoading}
               isSidebarOpen={isSidebarOpen}
               hasSelectedFeature={Boolean(selectedFeature)}
               onSelect={handleSelectNearest}

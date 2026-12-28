@@ -8,14 +8,15 @@ import {
   fetchProxyLayer,
   isCacheFresh,
   isEdgeProxyEnabled,
+  isTimestampFresh,
   readCachedLayer,
   writeCachedLayer,
 } from '../services/cyclingProvider';
 import type { LayerId, LayerLoadState } from '../types/cycling';
 
-const DEFAULT_VISIBLE_LAYERS: LayerId[] = CYCLING_LAYERS.filter((l) => l.defaultVisible).map(
-  (l) => l.id,
-);
+export const DEFAULT_VISIBLE_LAYERS: readonly LayerId[] = CYCLING_LAYERS.filter(
+  (l) => l.defaultVisible,
+).map((l) => l.id);
 
 function buildInitialStates(): Record<LayerId, LayerLoadState> {
   const states = {} as Record<LayerId, LayerLoadState>;
@@ -53,6 +54,8 @@ export function useCyclingLayers(options: UseCyclingLayersOptions = {}) {
 
   const inFlightRef = useRef<Set<LayerId>>(new Set());
   const signaturesRef = useRef<Partial<Record<LayerId, string>>>({});
+  const layerStatesRef = useRef(layerStates);
+  layerStatesRef.current = layerStates;
 
   const loadStaticLayer = useCallback(async (layerId: LayerId) => {
     if (layerId === 'landmarks' || inFlightRef.current.has(layerId)) return;
@@ -64,21 +67,33 @@ export function useCyclingLayers(options: UseCyclingLayersOptions = {}) {
     }));
 
     try {
-      // 1. Instant paint from localStorage cache or bundled fallback snapshot
-      const cached = readCachedLayer(layerId);
+      // 1. Instant paint from async Cache API or bundled fallback snapshot
+      const cached = await readCachedLayer(layerId);
       let initialData: FeatureCollection | null = null;
+      let initialTs: number | null = null;
       let fromFallback = false;
+      let needsProxyRevalidation = false;
 
       if (cached && isCacheFresh(cached)) {
         initialData = cached.data;
+        initialTs = cached.ts;
+      } else if (cached) {
+        // Stale cache: paint immediately, then revalidate in the background
+        initialData = cached.data;
+        initialTs = cached.ts;
+        needsProxyRevalidation = true;
       } else {
+        // Cold first visit: load bundled snapshot once and seed the Cache API.
+        // Only revalidate against the edge proxy if the snapshot is older than the TTL.
         try {
-          initialData = await fetchFallbackLayer(layerId);
+          const fallback = await fetchFallbackLayer(layerId);
+          initialData = fallback.data;
+          initialTs = fallback.lastModifiedMs ?? Date.now();
           fromFallback = true;
+          void writeCachedLayer(layerId, fallback.data, initialTs);
+          needsProxyRevalidation = !isTimestampFresh(fallback.lastModifiedMs);
         } catch {
-          if (cached) {
-            initialData = cached.data;
-          }
+          needsProxyRevalidation = true;
         }
       }
 
@@ -91,16 +106,17 @@ export function useCyclingLayers(options: UseCyclingLayersOptions = {}) {
             status: 'ready',
             featureCount: initialData!.features.length,
             fromFallback,
-            lastUpdated: cached?.ts ?? Date.now(),
+            lastUpdated: initialTs ?? Date.now(),
           },
         }));
       }
 
-      // 2. Background revalidation against 24h Vercel edge proxy if cache is stale/missing
-      if (isEdgeProxyEnabled() && (!cached || !isCacheFresh(cached))) {
+      // 2. Background revalidation against 24h Vercel edge proxy when stale or fallback unavailable
+      if (isEdgeProxyEnabled() && (needsProxyRevalidation || !initialData)) {
         try {
           const fresh = await fetchProxyLayer(layerId);
-          writeCachedLayer(layerId, fresh);
+          const now = Date.now();
+          void writeCachedLayer(layerId, fresh, now);
           const nextSig = computeCollectionSignature(fresh);
           if (nextSig !== signaturesRef.current[layerId]) {
             signaturesRef.current[layerId] = nextSig;
@@ -112,14 +128,14 @@ export function useCyclingLayers(options: UseCyclingLayersOptions = {}) {
               status: 'ready',
               featureCount: fresh.features.length,
               fromFallback: false,
-              lastUpdated: Date.now(),
+              lastUpdated: now,
             },
           }));
         } catch (proxyErr) {
           if (!initialData) {
             throw proxyErr;
           }
-          // Keep fallback data silently when proxy fails
+          // Keep cached/fallback data silently when proxy fails
         }
       } else if (!initialData) {
         throw new Error(`Unable to load snapshot for "${layerId}"`);
@@ -172,6 +188,19 @@ export function useCyclingLayers(options: UseCyclingLayersOptions = {}) {
     });
   }, []);
 
+  const retryLayer = useCallback(
+    (layerId: LayerId) => {
+      const config = LAYER_BY_ID[layerId];
+      if (!config || config.isLocalOnly) return;
+      void loadStaticLayer(layerId);
+    },
+    [loadStaticLayer],
+  );
+
+  const resetLayers = useCallback(() => {
+    setVisibleLayers(new Set<LayerId>(DEFAULT_VISIBLE_LAYERS));
+  }, []);
+
   /**
    * Loads one or more layers into `layerData` in the background without toggling
    * them visible on the map (e.g. so NearestCard can compute distances on default settings).
@@ -181,12 +210,12 @@ export function useCyclingLayers(options: UseCyclingLayersOptions = {}) {
       for (const id of layerIds) {
         const config = LAYER_BY_ID[id];
         if (!config || config.isLocalOnly) continue;
-        if (layerStates[id]?.status === 'idle') {
+        if (layerStatesRef.current[id]?.status === 'idle') {
           void loadStaticLayer(id);
         }
       }
     },
-    [layerStates, loadStaticLayer],
+    [loadStaticLayer],
   );
 
   return {
@@ -195,6 +224,8 @@ export function useCyclingLayers(options: UseCyclingLayersOptions = {}) {
     layerStates,
     toggleLayer,
     enableLayer,
+    retryLayer,
+    resetLayers,
     ensureLayersLoaded,
     setVisibleLayers,
   };

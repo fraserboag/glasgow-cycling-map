@@ -23,8 +23,21 @@ export function SearchBar({
   const [isSearching, setIsSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [isOpen, setIsOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
   const containerRef = useRef<HTMLDivElement>(null);
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const selectedQueryRef = useRef<string | null>(null);
+
+  const showDropdown =
+    isOpen && (results.length > 0 || Boolean(searchError) || (query.trim().length >= 2 && !isSearching));
+
+  const selectResult = (item: GeocodeResult) => {
+    selectedQueryRef.current = item.shortName;
+    onSelectLocation(item);
+    setQuery(item.shortName);
+    setIsOpen(false);
+    setActiveIndex(-1);
+  };
 
   useEffect(() => {
     if (selectedQueryRef.current !== null && query === selectedQueryRef.current) {
@@ -47,6 +60,7 @@ export function SearchBar({
       try {
         const items = await searchGlasgowLocations(trimmed, controller.signal);
         setResults(items);
+        setActiveIndex(-1);
         setIsOpen(true);
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -64,13 +78,19 @@ export function SearchBar({
   }, [query]);
 
   useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
+    if (activeIndex < 0) return;
+    optionRefs.current[activeIndex]?.scrollIntoView({ block: 'nearest' });
+  }, [activeIndex]);
+
+  useEffect(() => {
+    function handleClickOutside(event: PointerEvent) {
       if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
         setIsOpen(false);
+        setActiveIndex(-1);
       }
     }
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('pointerdown', handleClickOutside);
+    return () => document.removeEventListener('pointerdown', handleClickOutside);
   }, []);
 
   return (
@@ -79,19 +99,49 @@ export function SearchBar({
         <Search className="pointer-events-none absolute left-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-slate-400" />
         <input
           type="text"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={showDropdown}
+          aria-controls={showDropdown && results.length > 0 ? 'search-results-listbox' : undefined}
+          aria-activedescendant={
+            showDropdown && activeIndex >= 0 && results[activeIndex]
+              ? `search-result-${activeIndex}`
+              : undefined
+          }
           value={query}
           onChange={(e) => {
             selectedQueryRef.current = null;
             setQuery(e.target.value);
+            setActiveIndex(-1);
             setIsOpen(true);
           }}
           onFocus={() => {
             if (results.length > 0) setIsOpen(true);
           }}
           onKeyDown={(e) => {
-            if (e.key === 'Escape' && isOpen) {
+            if (e.key === 'ArrowDown' && results.length > 0) {
+              e.preventDefault();
+              if (!isOpen) {
+                setIsOpen(true);
+                setActiveIndex(0);
+              } else {
+                setActiveIndex((prev) => (prev + 1) % results.length);
+              }
+            } else if (e.key === 'ArrowUp' && results.length > 0) {
+              e.preventDefault();
+              if (!isOpen) {
+                setIsOpen(true);
+                setActiveIndex(results.length - 1);
+              } else {
+                setActiveIndex((prev) => (prev <= 0 ? results.length - 1 : prev - 1));
+              }
+            } else if (e.key === 'Enter' && showDropdown && activeIndex >= 0 && results[activeIndex]) {
+              e.preventDefault();
+              selectResult(results[activeIndex]);
+            } else if (e.key === 'Escape' && isOpen) {
               e.stopPropagation();
               setIsOpen(false);
+              setActiveIndex(-1);
             }
           }}
           placeholder="Search Glasgow…"
@@ -110,6 +160,7 @@ export function SearchBar({
               setQuery('');
               setResults([]);
               setIsOpen(false);
+              setActiveIndex(-1);
               onClear?.();
             }}
             aria-label="Clear search"
@@ -119,7 +170,7 @@ export function SearchBar({
           </button>
         ) : null}
 
-        {isOpen && (results.length > 0 || searchError || (query.trim().length >= 2 && !isSearching)) && (
+        {showDropdown && (
           <div className="absolute left-0 right-0 top-full z-30 mt-1.5 origin-top animate-pop-down overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
             {searchError ? (
               <div className="px-3.5 py-2.5 text-sm text-red-600">{searchError}</div>
@@ -128,29 +179,44 @@ export function SearchBar({
                 No matching Glasgow locations found.
               </div>
             ) : (
-              <ul className="max-h-64 divide-y divide-slate-100 overflow-y-auto">
-                {results.map((item) => (
-                  <li key={item.id}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        selectedQueryRef.current = item.shortName;
-                        onSelectLocation(item);
-                        setQuery(item.shortName);
-                        setIsOpen(false);
-                      }}
-                      className="flex w-full cursor-pointer items-start gap-2.5 px-3.5 py-2.5 text-left transition hover:bg-brand-soft/70"
+              <ul
+                id="search-results-listbox"
+                role="listbox"
+                aria-label="Glasgow location search results"
+                className="max-h-64 divide-y divide-slate-100 overflow-y-auto"
+              >
+                {results.map((item, idx) => {
+                  const isActive = idx === activeIndex;
+                  return (
+                    <li
+                      key={item.id}
+                      id={`search-result-${idx}`}
+                      role="option"
+                      aria-selected={isActive}
                     >
-                      <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-brand" />
-                      <div className="min-w-0">
-                        <div className="truncate text-base font-medium text-slate-900">
-                          {item.shortName}
+                      <button
+                        ref={(el) => {
+                          optionRefs.current[idx] = el;
+                        }}
+                        type="button"
+                        tabIndex={-1}
+                        onMouseEnter={() => setActiveIndex(idx)}
+                        onClick={() => selectResult(item)}
+                        className={`flex w-full cursor-pointer items-start gap-2.5 px-3.5 py-2.5 text-left transition ${
+                          isActive ? 'bg-brand-soft/70' : 'hover:bg-brand-soft/70'
+                        }`}
+                      >
+                        <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-brand" />
+                        <div className="min-w-0">
+                          <div className="truncate text-base font-medium text-slate-900">
+                            {item.shortName}
+                          </div>
+                          <div className="truncate text-sm text-slate-500">{item.displayName}</div>
                         </div>
-                        <div className="truncate text-sm text-slate-500">{item.displayName}</div>
-                      </div>
-                    </button>
-                  </li>
-                ))}
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             )}
             <div className="border-t border-slate-100 bg-slate-50 px-3 py-1 text-xs text-slate-400">

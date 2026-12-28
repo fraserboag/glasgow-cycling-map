@@ -494,6 +494,8 @@ export function CyclingMap({
     }
   }, [visibleGccTiers, segregatedOnly, mapReady]);
 
+  const selectedLayerData = selectedFeature ? layerData[selectedFeature.layerId] : undefined;
+
   // Highlight selected feature: full route line highlight for line layers + marker ring
   useEffect(() => {
     const map = mapRef.current;
@@ -516,8 +518,7 @@ export function CyclingMap({
 
     if (isLine) {
       if (highlightSource) {
-        const fc = layerData[selectedFeature.layerId];
-        const match = fc?.features.find(
+        const match = selectedLayerData?.features.find(
           (f) => String(f.properties?.id ?? f.id) === selectedFeature.id,
         );
         highlightSource.setData(
@@ -545,7 +546,7 @@ export function CyclingMap({
     selectedMarkerRef.current = new maplibregl.Marker({ element: el })
       .setLngLat(selectedFeature.coordinates)
       .addTo(map);
-  }, [selectedFeature, layerData, mapReady]);
+  }, [selectedFeature, selectedLayerData, mapReady]);
 
   const layoutStateRef = useRef({
     isSidebarOpen,
@@ -596,8 +597,12 @@ export function CyclingMap({
     if (!searchMarker) return;
 
     const el = document.createElement('div');
-    el.className =
-      'h-5 w-5 rounded-full border-2 border-white bg-[#E05363] shadow-lg ring-4 ring-[#E05363]/25';
+    el.className = 'h-5 w-5 rounded-full border-2 border-white shadow-lg ring-4';
+    el.style.backgroundColor = PALETTE.searchPin;
+    el.style.setProperty(
+      '--tw-ring-color',
+      `color-mix(in srgb, ${PALETTE.searchPin} 25%, transparent)`,
+    );
 
     searchMarkerRef.current = new maplibregl.Marker({ element: el })
       .setLngLat(searchMarker)
@@ -615,8 +620,12 @@ export function CyclingMap({
     if (!userLocation) return;
 
     const el = document.createElement('div');
-    el.className =
-      'h-5 w-5 rounded-full border-2 border-white bg-[#1987BD] shadow-lg ring-4 ring-[#1987BD]/30';
+    el.className = 'h-5 w-5 rounded-full border-2 border-white shadow-lg ring-4';
+    el.style.backgroundColor = PALETTE.userLocation;
+    el.style.setProperty(
+      '--tw-ring-color',
+      `color-mix(in srgb, ${PALETTE.userLocation} 30%, transparent)`,
+    );
 
     userMarkerRef.current = new maplibregl.Marker({ element: el })
       .setLngLat([userLocation.lng, userLocation.lat])

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Building2, Check, ExternalLink, Link2, MapPin, Navigation, X } from 'lucide-react';
+import { AlertCircle, Building2, Check, ExternalLink, Link2, MapPin, Navigation, X } from 'lucide-react';
 import { LAYER_BY_ID } from '../config/layers';
 import { getFeatureColor } from '../config/mapStyles';
 import { buildCyclingDirectionsUrl, type SelectedFeature } from '../utils/geometry';
@@ -255,17 +255,44 @@ function buildRows(feature: SelectedFeature): DetailRowItem[] {
   return rows;
 }
 
+async function copyTextWithFallback(text: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to execCommand fallback
+    }
+  }
+  if (typeof document === 'undefined') return false;
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    textarea.style.pointerEvents = 'none';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 export function FeatureDetailPanel({
   feature,
   overlappingFeatures = [],
   onSelectFeature,
   onClose,
 }: FeatureDetailPanelProps) {
-  const [copied, setCopied] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
   const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    setCopied(false);
+    setCopyStatus('idle');
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current);
       copyTimerRef.current = null;
@@ -303,21 +330,17 @@ export function FeatureDetailPanel({
   const directionsUrl = buildCyclingDirectionsUrl(lat, lng);
 
   const handleCopyLink = async () => {
-    try {
-      const url = buildShareUrl(feature.id);
-      if (!url) return;
-      await navigator.clipboard.writeText(url);
-      setCopied(true);
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-      copyTimerRef.current = window.setTimeout(() => {
-        setCopied(false);
-        copyTimerRef.current = null;
-      }, 2000);
-    } catch {
-      // Clipboard API unavailable
+    const url = buildShareUrl(feature.id);
+    if (!url) return;
+    const ok = await copyTextWithFallback(url);
+    setCopyStatus(ok ? 'copied' : 'error');
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
     }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopyStatus('idle');
+      copyTimerRef.current = null;
+    }, 2200);
   };
 
   const otherOverlapping = overlappingFeatures.filter(
@@ -445,10 +468,15 @@ export function FeatureDetailPanel({
               aria-label="Copy shareable link"
               className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-slate-600 shadow-xs transition hover:border-brand-border hover:bg-brand-soft hover:text-brand"
             >
-              {copied ? (
+              {copyStatus === 'copied' ? (
                 <>
                   <Check className="h-3.5 w-3.5 text-emerald-600" />
                   <span className="text-emerald-700">Link Copied</span>
+                </>
+              ) : copyStatus === 'error' ? (
+                <>
+                  <AlertCircle className="h-3.5 w-3.5 text-amber-600" />
+                  <span className="text-amber-700">Copy Failed</span>
                 </>
               ) : (
                 <>
