@@ -44,6 +44,7 @@ describe('SSR page renderer', () => {
       expect(res.html).toContain(guide.title);
       expect(res.html).toContain(`${TEST_SITE_URL}/guides/${guide.slug}`);
       expect(res.html).toMatch(/\/\?(id|layers)=/);
+      expect(res.html).not.toMatch(/<a[^>]*href="\/(?:\?[^"]*)?"[^>]*target="_blank"/);
       expect(res.html).toContain('application/ld+json');
       expect(res.html).not.toContain('\u2014');
     }
